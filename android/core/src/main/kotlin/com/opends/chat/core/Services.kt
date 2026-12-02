@@ -21,6 +21,7 @@ interface ChatClient {
     suspend fun regenerate(sessionId: String, userMessageId: Long): Result<Unit>
     suspend fun continueGeneration(sessionId: String): Result<Unit>
     suspend fun editUserMessage(sessionId: String, messageId: Long, newText: String): Result<Unit>
+    suspend fun compactNow(sessionId: String): Result<Unit>
     fun stop()
 }
 
@@ -28,6 +29,7 @@ interface SettingsStore {
     val state: StateFlow<AppSettings>
     val hasApiKey: StateFlow<Boolean>
     suspend fun setApiKey(key: String)
+    suspend fun setBackupApiKey(key: String)
     suspend fun update(settings: AppSettings)
 }
 

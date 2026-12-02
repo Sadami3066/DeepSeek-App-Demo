@@ -44,11 +44,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opends.chat.core.SearchResult
 import com.opends.chat.design.R
 import com.opends.chat.design.theme.OdTheme
+import com.opends.chat.render.rememberStreamTextFade
 
 private val ThinkHeaderIndent = 2.45.dp
 private val ThinkHeaderHeight = 22.dp
@@ -205,9 +207,9 @@ private fun ThinkParagraphs(
     streaming: Boolean,
     railColor: Color,
 ) {
-    val text = rememberSmoothedText(step.content, streaming)
-    val paragraphs = remember(text) {
-        text.split(Regex("\\n+")).filter { it.isNotBlank() }
+    val fade = rememberStreamTextFade(step.content, streaming)
+    val paragraphs = remember(step.content) {
+        step.content.split(Regex("\\n+")).filter { it.isNotBlank() }
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         paragraphs.forEachIndexed { index, paragraph ->
@@ -229,8 +231,13 @@ private fun ThinkParagraphs(
                             .background(OdTheme.colors.iconSecondary),
                     )
                 }
+                val paragraphText = if (fade != null && index == paragraphs.lastIndex) {
+                    fade.apply(paragraph, OdTheme.colors.labelSecondary)
+                } else {
+                    AnnotatedString(paragraph)
+                }
                 Text(
-                    text = paragraph,
+                    text = paragraphText,
                     modifier = Modifier
                         .weight(1f)
                         .padding(bottom = ThinkItemBottomPad),

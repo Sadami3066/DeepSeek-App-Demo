@@ -1,7 +1,8 @@
 package com.opends.chat.core.chat
 
 import com.opends.chat.core.AppSettings
-import com.opends.chat.core.MessageStatus
+import com.opends.chat.core.SessionCompaction
+import com.opends.chat.core.db.FragmentCodec
 import com.opends.chat.core.db.StoredMessage
 import com.opends.chat.core.util.TimeFormats
 import com.opends.chat.core.util.string
@@ -31,19 +32,22 @@ internal class RequestAssembler(private val uploads: Map<String, String>) {
         reminder: String?,
         prefixBlocks: List<WireBlock>?,
         includeThinking: Boolean,
+        compaction: SessionCompaction? = null,
+        includeReminder: Boolean = true,
     ): com.google.gson.JsonArray {
         val messages = com.google.gson.JsonArray()
-        val rounds = usableRounds(history)
+        val effective = CompactPlanner.effectiveHistory(history, compaction?.cutMessageId)
+        val rounds = CompactPlanner.usableRounds(effective)
         rounds.forEach { round ->
             messages.add(
                 WireCodec.userContextContent(
-                    com.opends.chat.core.db.FragmentCodec.parse(round.user.fragmentsJson),
+                    FragmentCodec.parse(round.user.fragmentsJson),
                     uploads,
                 )
             )
             messages.add(assistantMessage(round.assistant, includeThinking = false))
         }
-        if (reminder != null) {
+        if (reminder != null && includeReminder) {
             messages.add(com.google.gson.JsonObject().apply {
                 addProperty("role", "latest_reminder")
                 addProperty("content", reminder)
@@ -62,36 +66,8 @@ internal class RequestAssembler(private val uploads: Map<String, String>) {
         return messages
     }
 
-    private fun usableRounds(history: List<StoredMessage>): List<Round> {
-        val rounds = ArrayList<Round>()
-        var index = 0
-        while (index < history.size) {
-            val message = history[index]
-            if (message.role != com.opends.chat.core.Role.USER) {
-                index += 1
-                continue
-            }
-            val reply = history.getOrNull(index + 1)
-            if (reply != null && reply.role == com.opends.chat.core.Role.ASSISTANT && isUsable(reply)) {
-                rounds.add(Round(message, reply))
-                index += 2
-            } else {
-                index += 1
-            }
-        }
-        return rounds
-    }
-
-    private fun isUsable(message: StoredMessage): Boolean {
-        if (message.status != MessageStatus.FINISHED && message.status != MessageStatus.INCOMPLETE) return false
-        val items = com.opends.chat.core.db.FragmentCodec.parse(message.fragmentsJson)
-        if (items.any { it.string("type") == com.opends.chat.core.db.FragmentCodec.TYPE_TEMPLATE_RESPONSE }) return false
-        val blocks = WireCodec.blocks(items)
-        return WireCodec.plainText(blocks).isNotBlank()
-    }
-
     private fun assistantMessage(message: StoredMessage, includeThinking: Boolean): com.google.gson.JsonObject {
-        val items = com.opends.chat.core.db.FragmentCodec.parse(message.fragmentsJson)
+        val items = FragmentCodec.parse(message.fragmentsJson)
         val content = WireCodec.assistantContextContent(WireCodec.blocks(items), includeThinking)
         return com.google.gson.JsonObject().apply {
             addProperty("role", "assistant")
@@ -102,6 +78,4 @@ internal class RequestAssembler(private val uploads: Map<String, String>) {
             }
         }
     }
-
-    private data class Round(val user: StoredMessage, val assistant: StoredMessage)
 }

@@ -183,7 +183,7 @@ internal object WireCodec {
                 it.stageId = item.number("stage_id")?.toInt()
             }
             TYPE_TEMPLATE_RESPONSE -> WireBlock.Template(item.string("content") ?: "")
-            TYPE_TIP -> item.string("style").takeIf { it == "ERROR" }
+            TYPE_TIP -> item.string("style").takeIf { it == "ERROR" || it == "INFO" }
                 ?.let { WireBlock.Notice(item.string("content") ?: "", it) }
             TYPE_SERVER_TOOL_USE, TYPE_WEB_SEARCH_RESULT, TYPE_WEB_FETCH_RESULT -> {
                 val json = item.get("block")?.takeIf { it.isJsonObject }?.asJsonObject

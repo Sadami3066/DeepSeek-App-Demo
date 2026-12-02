@@ -31,6 +31,8 @@ internal object ApiBridge {
 }
 
 object OpenDSApi {
+    const val CONTEXT_WINDOW = 1_048_576
+
     internal fun attach(
         client: WireClient,
         store: SessionStoreImpl,
@@ -134,6 +136,23 @@ object OpenDSApi {
             Result.failure(IllegalStateException(error.userText))
         } catch (error: Exception) {
             ErrorLog.record("网络", "API Key 校验失败", null, error)
+            Result.failure(IllegalStateException(networkDetail(error.cause ?: error)))
+        }
+    }
+
+    suspend fun verifyBackupKey(apiKey: String): Result<Unit> {
+        val client = ApiBridge.wire ?: return Result.failure(IllegalStateException("OpenDS 未初始化"))
+        return try {
+            client.verifyBackupKey(apiKey)
+            Result.success(Unit)
+        } catch (error: com.opends.chat.core.net.ApiException) {
+            if (error.status == 429 || error.status == 402) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException(error.userText))
+            }
+        } catch (error: Exception) {
+            ErrorLog.record("网络", "备用 Key 校验失败", null, error)
             Result.failure(IllegalStateException(networkDetail(error.cause ?: error)))
         }
     }

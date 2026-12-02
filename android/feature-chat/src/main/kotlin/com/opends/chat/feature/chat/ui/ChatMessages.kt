@@ -375,11 +375,10 @@ fun AssistantMessageItem(
             }
         }
         if (body.isNotBlank()) {
-            val smoothedBody = rememberSmoothedText(body, streaming)
             val markdown: @Composable () -> Unit = {
                 AssistantMarkdown(
-                    text = smoothedBody,
-                    isStreaming = false,
+                    text = body,
+                    isStreaming = streaming,
                     onCitationClick = { index ->
                         val citation = citations.getOrNull(index - 1)
                         if (citation != null) onOpenCitation(citation)

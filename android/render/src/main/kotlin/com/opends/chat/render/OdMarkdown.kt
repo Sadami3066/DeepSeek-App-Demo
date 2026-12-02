@@ -53,14 +53,20 @@ fun OdMarkdown(
         LocalMarkdownTextColor provides resolvedColor,
         LocalCitationHandler provides citation,
     ) {
-        val shownText = rememberStreamingMarkdown(text, isStreaming)
+        val shownText = rememberCoalescedStreamText(text, isStreaming)
         val displayText = remember(shownText, isStreaming) {
             if (isStreaming) trimIncompleteMarkdownTail(shownText) else shownText
         }
+        val fade = rememberStreamTextFade(displayText, isStreaming)
         val parser = remember { MarkdownParser() }
         val normalizedText = remember(displayText) { normalizeCitationPunctuation(displayText) }
         val blocks = remember(normalizedText) { parser.parse(normalizedText) }
-        MdBlocksProgressive(blocks = blocks, progressive = !isStreaming, modifier = modifier)
+        MdBlocksProgressive(
+            blocks = blocks,
+            progressive = !isStreaming,
+            modifier = modifier,
+            fade = fade,
+        )
     }
 }
 
@@ -98,31 +104,19 @@ fun OdInlineMarkdown(
 }
 
 @Composable
-private fun rememberStreamingMarkdown(text: String, isStreaming: Boolean): String {
-    var shown by remember { mutableStateOf(text) }
+private fun rememberCoalescedStreamText(text: String, isStreaming: Boolean): String {
+    if (!isStreaming || text.isEmpty()) return text
     val latest = rememberUpdatedState(text)
-    val streaming = rememberUpdatedState(isStreaming)
+    var shown by remember { mutableStateOf(text) }
     LaunchedEffect(isStreaming) {
-        if (!isStreaming) {
-            shown = latest.value
-            return@LaunchedEffect
-        }
-        var lastUpdate = 0L
-        while (isActive) {
-            delay(STREAMING_FRAME_MS)
-            if (!streaming.value) {
-                shown = latest.value
-                continue
-            }
-            val now = SystemClock.uptimeMillis()
-            val target = latest.value
-            if (target != shown && now - lastUpdate >= STREAMING_MIN_INTERVAL_MS) {
-                shown = target
-                lastUpdate = now
-            }
+        if (latest.value != shown) shown = latest.value
+        while (true) {
+            delay(STREAM_COALESCE_MS)
+            val next = latest.value
+            if (next != shown) shown = next
         }
     }
-    return if (isStreaming) shown else text
+    return if (shown.isEmpty()) text else shown
 }
 
 @Composable
@@ -137,9 +131,10 @@ private fun MdBlocksProgressive(
     blocks: List<MdBlock>,
     progressive: Boolean,
     modifier: Modifier,
+    fade: StreamTextFade?,
 ) {
     if (!progressive || blocks.size <= INITIAL_BLOCK_BUDGET) {
-        MdBlocksContent(blocks = blocks, modifier = modifier)
+        MdBlocksContent(blocks = blocks, modifier = modifier, fade = fade)
         return
     }
     var visible by remember { mutableIntStateOf(INITIAL_BLOCK_BUDGET) }
@@ -159,6 +154,7 @@ internal fun MdInlineText(
     style: TextStyle,
     modifier: Modifier = Modifier,
     textAlign: androidx.compose.ui.text.style.TextAlign? = null,
+    fade: StreamTextFade? = null,
 ) {
     val colors = LocalMarkdownColors.current
     val typography = LocalMarkdownTypography.current
@@ -180,8 +176,9 @@ internal fun MdInlineText(
     val staticStyle = remember(style) {
         style.merge(TextStyle(textMotion = androidx.compose.ui.text.style.TextMotion.Static))
     }
+    val displayText = if (fade != null) fade.apply(rendered.text, textColor) else rendered.text
     androidx.compose.material3.Text(
-        text = rendered.text,
+        text = displayText,
         inlineContent = rendered.inlineContent,
         style = staticStyle,
         textAlign = textAlign,
@@ -256,8 +253,7 @@ private fun removeUnmatchedDollar(text: String): String {
 
 private const val INITIAL_BLOCK_BUDGET = 48
 private const val BLOCK_RENDER_BATCH = 36
-private const val STREAMING_FRAME_MS = 16L
-private const val STREAMING_MIN_INTERVAL_MS = 48L
+private const val STREAM_COALESCE_MS = 32L
 
 
 internal fun normalizeCitationPunctuation(text: String): String {

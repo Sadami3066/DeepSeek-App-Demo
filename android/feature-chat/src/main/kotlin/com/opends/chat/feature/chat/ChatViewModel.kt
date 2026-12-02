@@ -88,6 +88,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var transcribeJob: Job? = null
     private var onSessionCreated: ((String) -> Unit)? = null
     private var lastAutoReadId: Long? = null
+    private var wasCompacting = false
 
     private val sessionData: Flow<SessionData> = _sessionId.flatMapLatest { sessionId ->
         if (sessionId == null) {
@@ -156,6 +157,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             searchPanel = ephemeral.searchPanel,
             autoRead = ephemeral.autoRead,
             thinkingAutoFold = base.settings.thinkingAutoFold,
+            contextTokens = base.data.session?.contextTokens ?: 0,
+            contextWindow = OpenDSApi.CONTEXT_WINDOW,
+            autoCompact = base.settings.autoCompact,
+            compactThresholdPercent = base.settings.compactThresholdPercent,
+            compacted = base.data.session?.compaction != null,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ChatUiState())
 
@@ -185,7 +191,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             OpenDS.chat.generation.collect { generation ->
-                if (generation !is GenerationState.Streaming) maybeAutoRead()
+                val compacting = generation is GenerationState.Compacting ||
+                    (generation as? GenerationState.Streaming)?.compacting == true
+                if (compacting && !wasCompacting) {
+                    showToast("正在压缩上下文，请稍候", withIcon = false)
+                }
+                wasCompacting = compacting
+                if (generation is GenerationState.Idle) maybeAutoRead()
             }
         }
     }
@@ -215,7 +227,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun send() {
         val state = uiState.value
         val draft = draftState.value
-        if (state.streaming) return
+        if (state.busy) {
+            showToast(if (state.compacting) "正在压缩上下文，请稍候" else "正在生成回复，请稍候", withIcon = false)
+            return
+        }
         val text = draft.text.trim()
         if (text.isEmpty() && draft.attachments.isEmpty()) return
         if (!state.hasApiKey) {
@@ -253,7 +268,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun regenerateFrom(userMessageId: Long) {
         val sessionId = uiState.value.sessionId ?: return
-        if (uiState.value.streaming) return
+        if (uiState.value.busy) return
         requestScope.launch {
             OpenDS.chat.regenerate(sessionId, userMessageId).exceptionOrNull()?.let { showToast(describeError(it)) }
         }
@@ -262,7 +277,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun regenerate() {
         val state = uiState.value
         val sessionId = state.sessionId ?: return
-        if (state.streaming) return
+        if (state.busy) return
         val index = state.messages.indexOfLast { it.role == Role.ASSISTANT }
         if (index <= 0) return
         val question = state.messages.getOrNull(index - 1) ?: return
@@ -274,6 +289,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun continueGeneration() {
         val sessionId = uiState.value.sessionId ?: return
+        if (uiState.value.busy) return
         requestScope.launch {
             OpenDS.chat.continueGeneration(sessionId).exceptionOrNull()?.let { showToast(describeError(it)) }
         }
@@ -282,7 +298,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun editUserMessage(messageId: Long, text: String) {
         val state = uiState.value
         val sessionId = state.sessionId ?: return
-        if (state.streaming) return
+        if (state.busy) return
         if (text.isBlank()) return
         requestScope.launch {
             OpenDS.chat.editUserMessage(sessionId, messageId, text).exceptionOrNull()?.let { showToast(describeError(it)) }
@@ -303,6 +319,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             cursor = next.id
         }
         requestScope.launch { OpenDS.sessions.setCurrentMessage(sessionId, cursor) }
+    }
+
+    fun compactNow() {
+        val state = uiState.value
+        val sessionId = state.sessionId ?: return
+        if (state.busy) {
+            showToast("正在生成回复，请稍候", withIcon = false)
+            return
+        }
+        requestScope.launch {
+            val result = runCatching { OpenDS.chat.compactNow(sessionId) }.getOrElse { Result.failure(it) }
+            result.onSuccess { showToast("上下文已压缩", withIcon = false) }
+                .onFailure { showToast(describeError(it)) }
+        }
     }
 
     fun deleteBranch(messageId: Long) {

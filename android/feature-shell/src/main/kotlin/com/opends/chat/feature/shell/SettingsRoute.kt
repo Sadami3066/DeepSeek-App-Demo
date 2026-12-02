@@ -70,8 +70,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class SettingsPage { HOME, DATA, FONT_SIZE, PERSONALIZATION, AGREEMENT, ERROR_LOG }
-private enum class SettingsDialog { NONE, LANGUAGE, APPEARANCE }
+private enum class SettingsPage { HOME, DATA, FONT_SIZE, PERSONALIZATION, CONTEXT, AGREEMENT, ERROR_LOG }
+private enum class SettingsDialog { NONE, LANGUAGE, APPEARANCE, COMPACT_THRESHOLD }
 
 @Composable
 fun SettingsRoute(onBack: () -> Unit) {
@@ -94,6 +94,9 @@ fun SettingsRoute(onBack: () -> Unit) {
     var apiKeyDialogVisible by remember { mutableStateOf(false) }
     var keyVerifying by remember { mutableStateOf(false) }
     var keyError by remember { mutableStateOf<String?>(null) }
+    var backupKeyDialogVisible by remember { mutableStateOf(false) }
+    var backupKeyVerifying by remember { mutableStateOf(false) }
+    var backupKeyError by remember { mutableStateOf<String?>(null) }
 
     var busyText by remember { mutableStateOf<String?>(null) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
@@ -290,6 +293,7 @@ fun SettingsRoute(onBack: () -> Unit) {
     BackHandler(
         enabled = voiceSheetVisible ||
             apiKeyDialogVisible ||
+            backupKeyDialogVisible ||
             page != SettingsPage.HOME ||
             dialog != SettingsDialog.NONE ||
             showImportConfirm ||
@@ -302,6 +306,7 @@ fun SettingsRoute(onBack: () -> Unit) {
                 runCatching { com.opends.chat.core.OpenDS.voice.stopSpeaking() }
             }
             apiKeyDialogVisible -> apiKeyDialogVisible = false
+            backupKeyDialogVisible -> backupKeyDialogVisible = false
             updateRelease != null -> if (!updateDownloading) updateRelease = null
             showDeleteConfirm -> showDeleteConfirm = false
             showImportConfirm -> {
@@ -343,11 +348,13 @@ fun SettingsRoute(onBack: () -> Unit) {
                     checkingUpdate = updateChecking,
                     onBack = onBack,
                     onOpenApiKey = { apiKeyDialogVisible = true },
+                    onOpenBackupKey = { backupKeyDialogVisible = true },
                     onOpenData = { pageName = SettingsPage.DATA.name },
                     onOpenLanguage = { dialogName = SettingsDialog.LANGUAGE.name },
                     onOpenAppearance = { dialogName = SettingsDialog.APPEARANCE.name },
                     onOpenFontSize = { pageName = SettingsPage.FONT_SIZE.name },
                     onOpenPersonalization = { pageName = SettingsPage.PERSONALIZATION.name },
+                    onOpenContext = { pageName = SettingsPage.CONTEXT.name },
                     onOpenVoice = { voiceSheetVisible = true },
                     onCheckUpdate = { launchUpdateCheck(manual = true) },
                     onOpenAgreement = { pageName = SettingsPage.AGREEMENT.name },
@@ -381,6 +388,15 @@ fun SettingsRoute(onBack: () -> Unit) {
                     onAutoFoldChange = { enabled ->
                         updateSettings { it.copy(thinkingAutoFold = enabled) }
                     },
+                    onBack = { pageName = SettingsPage.HOME.name },
+                )
+
+                SettingsPage.CONTEXT -> ContextCompressionPage(
+                    strings = strings,
+                    autoCompact = settings.autoCompact,
+                    thresholdPercent = settings.compactThresholdPercent,
+                    onAutoCompactChange = { enabled -> updateSettings { it.copy(autoCompact = enabled) } },
+                    onOpenThreshold = { dialogName = SettingsDialog.COMPACT_THRESHOLD.name },
                     onBack = { pageName = SettingsPage.HOME.name },
                 )
 
@@ -421,6 +437,20 @@ fun SettingsRoute(onBack: () -> Unit) {
                 rowHeight = 46.dp,
                 confirmLabel = strings.confirm,
                 width = 238.9.dp,
+            )
+
+            SettingsDialog.COMPACT_THRESHOLD -> ShellRadioDialog(
+                title = strings.compactThreshold,
+                options = listOf(30, 40, 50, 60, 70, 80, 90).map(strings::thresholdValue),
+                selectedIndex = listOf(30, 40, 50, 60, 70, 80, 90).indexOf(settings.compactThresholdPercent)
+                    .coerceAtLeast(0),
+                onDismiss = { dialogName = SettingsDialog.NONE.name },
+                onConfirm = { index ->
+                    dialogName = SettingsDialog.NONE.name
+                    val percent = listOf(30, 40, 50, 60, 70, 80, 90)[index]
+                    updateSettings { it.copy(compactThresholdPercent = percent) }
+                },
+                confirmLabel = strings.confirm,
             )
 
             SettingsDialog.APPEARANCE -> ShellRadioDialog(
@@ -511,6 +541,58 @@ fun SettingsRoute(onBack: () -> Unit) {
             )
         }
 
+        if (backupKeyDialogVisible) {
+            BackupKeyDialog(
+                strings = strings,
+                hasKey = settings.backupApiKey.isNotEmpty(),
+                verifying = backupKeyVerifying,
+                error = backupKeyError,
+                onDismiss = {
+                    if (!backupKeyVerifying) {
+                        backupKeyDialogVisible = false
+                        backupKeyError = null
+                    }
+                },
+                onSave = { key ->
+                    if (!backupKeyVerifying) {
+                        scope.launch {
+                            backupKeyVerifying = true
+                            backupKeyError = null
+                            val verification = OpenDSApi.verifyBackupKey(key)
+                            if (verification.isFailure) {
+                                backupKeyError = strings.verifyFailed(
+                                    verification.exceptionOrNull()?.message.orEmpty(),
+                                )
+                            } else {
+                                val saved = runCatching { store?.setBackupApiKey(key) ?: error("unavailable") }
+                                if (saved.isSuccess) {
+                                    backupKeyVerifying = false
+                                    backupKeyDialogVisible = false
+                                    toast.show(strings.backupKeySavedToast)
+                                } else {
+                                    backupKeyError = strings.operationFailed
+                                }
+                            }
+                            backupKeyVerifying = false
+                        }
+                    }
+                },
+                onRemove = {
+                    if (!backupKeyVerifying) {
+                        scope.launch {
+                            runCatching { store?.setBackupApiKey("") ?: error("unavailable") }
+                                .onSuccess {
+                                    backupKeyDialogVisible = false
+                                    backupKeyError = null
+                                    toast.show(strings.backupKeyRemovedToast)
+                                }
+                                .onFailure { backupKeyError = strings.operationFailed }
+                        }
+                    }
+                },
+            )
+        }
+
         if (showImportConfirm) {
             ShellConfirmDialog(
                 title = strings.importConfirmTitle,
@@ -576,11 +658,13 @@ private fun SettingsHome(
     checkingUpdate: Boolean,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
+    onOpenBackupKey: () -> Unit,
     onOpenData: () -> Unit,
     onOpenLanguage: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenFontSize: () -> Unit,
     onOpenPersonalization: () -> Unit,
+    onOpenContext: () -> Unit,
     onOpenVoice: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenAgreement: () -> Unit,
@@ -609,6 +693,12 @@ private fun SettingsHome(
                     icon = { SettingsRowIcon(R.drawable.ic_lock_fill) },
                     value = if (settings.apiKey.isNotEmpty()) strings.apiKeySet else strings.apiKeyUnset,
                     onClick = onOpenApiKey,
+                )
+                SettingsRow(
+                    title = strings.backupKey,
+                    icon = { SettingsRowIcon(R.drawable.ic_lock_fill) },
+                    value = if (settings.backupApiKey.isNotEmpty()) strings.apiKeySet else strings.apiKeyUnset,
+                    onClick = onOpenBackupKey,
                 )
                 SettingsRow(
                     title = strings.dataManagement,
@@ -663,6 +753,12 @@ private fun SettingsHome(
                         )
                     },
                     onClick = onOpenPersonalization,
+                )
+                SettingsRow(
+                    title = strings.contextCompression,
+                    icon = { SettingsRowIcon(R.drawable.ic_data_regular) },
+                    value = if (settings.autoCompact) strings.thresholdValue(settings.compactThresholdPercent) else null,
+                    onClick = onOpenContext,
                 )
             }
             SettingsSectionStart(first = false, hasTitle = true)

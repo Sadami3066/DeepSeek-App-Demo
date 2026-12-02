@@ -13,6 +13,8 @@ internal object ChatRequestBuilder {
         searchEnabled: Boolean,
         titleEnabled: Boolean,
         includeReadUrl: Boolean = true,
+        model: String = MODEL,
+        system: String = SYSTEM_PROMPT,
     ): JsonObject {
         val tools = JsonArray()
         if (includeReadUrl) {
@@ -28,8 +30,8 @@ internal object ChatRequestBuilder {
             })
         }
         return JsonObject().apply {
-            addProperty("model", MODEL)
-            addProperty("system", SYSTEM_PROMPT)
+            addProperty("model", model)
+            addProperty("system", system)
             add("messages", messages)
             add("thinking", JsonObject().apply {
                 addProperty("type", if (thinkingEnabled) "enabled" else "disabled")

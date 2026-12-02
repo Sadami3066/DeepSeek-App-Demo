@@ -33,6 +33,17 @@ internal data class ShellStrings(
     val apiKeyTitle: String,
     val apiKeySet: String,
     val apiKeyUnset: String,
+    val backupKey: String,
+    val backupKeyHint: String,
+    val backupKeyPlaceholder: String,
+    val backupKeySavedToast: String,
+    val backupKeyRemovedToast: String,
+    val remove: String,
+    val contextCompression: String,
+    val autoCompact: String,
+    val autoCompactDesc: String,
+    val compactThreshold: String,
+    val compactThresholdDesc: String,
     val dataManagement: String,
     val language: String,
     val langZh: String,
@@ -156,6 +167,8 @@ internal data class ShellStrings(
 
     fun deleteSelectionTitle(count: Int): String =
         if (english) "Delete $count chats" else "删除 $count 个对话"
+
+    fun thresholdValue(percent: Int): String = "$percent%"
 }
 
 internal val ZhStrings = ShellStrings(
@@ -191,6 +204,17 @@ internal val ZhStrings = ShellStrings(
     apiKeyTitle = "API 密钥",
     apiKeySet = "已设置",
     apiKeyUnset = "未设置",
+    backupKey = "备用 Key",
+    backupKeyHint = "当主 Key 不可用（余额不足、失效、限流或服务繁忙）时，自动改用备用 Key 继续回复。Key 加密保存在本机。",
+    backupKeyPlaceholder = "请输入备用 Key",
+    backupKeySavedToast = "备用 Key 已保存",
+    backupKeyRemovedToast = "备用 Key 已移除",
+    remove = "移除",
+    contextCompression = "上下文压缩",
+    autoCompact = "自动压缩",
+    autoCompactDesc = "对话上下文超过设定比例时，自动把较早的对话压缩成摘要，保留最近的内容，避免超出上下文上限。",
+    compactThreshold = "触发阈值",
+    compactThresholdDesc = "上下文用量达到该比例时，在下次发送前自动压缩。",
     dataManagement = "数据管理",
     language = "语言",
     langZh = "中文 (简体中文)",
@@ -321,6 +345,17 @@ internal val EnStrings = ShellStrings(
     apiKeyTitle = "API Key",
     apiKeySet = "Set",
     apiKeyUnset = "Not set",
+    backupKey = "Backup key",
+    backupKeyHint = "When the primary key is unavailable (quota, invalid, rate limit or busy), the app switches to the backup key automatically. The key is encrypted and stored only on this device.",
+    backupKeyPlaceholder = "Enter the backup key",
+    backupKeySavedToast = "Backup key saved",
+    backupKeyRemovedToast = "Backup key removed",
+    remove = "Remove",
+    contextCompression = "Context compression",
+    autoCompact = "Auto-compress",
+    autoCompactDesc = "When the chat context exceeds the configured share, older messages are compacted into a summary while recent messages are kept verbatim, preventing the context from overflowing.",
+    compactThreshold = "Trigger threshold",
+    compactThresholdDesc = "Compress automatically before the next send once the context reaches this share.",
     dataManagement = "Data management",
     language = "Language",
     langZh = "中文 (简体中文)",

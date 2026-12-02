@@ -43,5 +43,6 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.androidx.core)
     implementation(libs.coroutines.android)
+    testImplementation(libs.junit)
     debugImplementation(libs.compose.tooling)
 }

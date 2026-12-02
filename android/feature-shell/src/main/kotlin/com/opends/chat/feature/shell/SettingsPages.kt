@@ -506,3 +506,192 @@ internal fun ErrorLogPage(
         Spacer(Modifier.height(24.dp))
     }
 }
+
+@Composable
+internal fun BackupKeyDialog(
+    strings: ShellStrings,
+    hasKey: Boolean,
+    verifying: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+    onRemove: () -> Unit,
+) {
+    val colors = OdTheme.colors
+    var value by rememberSaveable { mutableStateOf("") }
+    var visible by rememberSaveable { mutableStateOf(false) }
+    ShellDialogCard(onDismiss = onDismiss, modifier = Modifier.width(OdDimens.dialogWidth)) {
+        ShellDialogTitleBlock(strings.backupKey)
+        SettingsHairline(colors.dividerStrong)
+        Column(Modifier.padding(horizontal = 20.3.dp, vertical = 14.dp)) {
+            Text(
+                text = strings.backupKeyHint,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = colors.labelSecondary,
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.selector)
+                    .padding(start = 14.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, color = colors.labelPrimary),
+                    cursorBrush = SolidColor(colors.brandPrimary),
+                    visualTransformation = if (visible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onSave(value.trim()) }),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (value.isEmpty()) {
+                                Text(
+                                    text = if (hasKey) "••••••••••••" else strings.backupKeyPlaceholder,
+                                    fontSize = 15.sp,
+                                    lineHeight = 20.sp,
+                                    color = colors.labelPlaceholder,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
+                ShellIconButton(
+                    res = if (visible) R.drawable.ic_eye_regular else R.drawable.ic_eye_close_regular,
+                    size = 20.dp,
+                    onClick = { visible = !visible },
+                    tint = colors.iconPrimary,
+                )
+            }
+            error?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(text = it, fontSize = 13.sp, lineHeight = 18.sp, color = colors.stateErrorPrimary)
+            }
+            if (hasKey && !verifying) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = strings.remove,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .shellClickable(onRemove)
+                        .padding(vertical = 2.dp),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = colors.stateErrorPrimary,
+                )
+            }
+        }
+        SettingsHairline(colors.dividerStrong)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(OdDimens.settingsRowHeight),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .shellClickable(onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = strings.cancel, style = OdType.dialogAction, color = colors.labelSecondary)
+            }
+            Box(
+                modifier = Modifier
+                    .width(ShellHairline)
+                    .fillMaxSize()
+                    .background(colors.dividerStrong),
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .then(
+                        if (!verifying && value.isNotBlank()) {
+                            Modifier.shellClickable { onSave(value.trim()) }
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (verifying) strings.verifying else strings.save,
+                    style = OdType.dialogAction,
+                    color = if (verifying || value.isBlank()) colors.labelTertiary else colors.brandPrimary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ContextCompressionPage(
+    strings: ShellStrings,
+    autoCompact: Boolean,
+    thresholdPercent: Int,
+    onAutoCompactChange: (Boolean) -> Unit,
+    onOpenThreshold: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val colors = OdTheme.colors
+    SettingsSubPage(title = strings.contextCompression, onBack = onBack) {
+        SettingsCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(OdDimens.settingsRowHeight)
+                    .padding(start = 11.8.dp, end = 11.8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = strings.autoCompact,
+                    modifier = Modifier.weight(1f),
+                    style = OdType.rowTitle,
+                    color = colors.labelPrimary,
+                )
+                GreenSwitch(checked = autoCompact, onCheckedChange = onAutoCompactChange)
+            }
+        }
+        Text(
+            text = strings.autoCompactDesc,
+            modifier = Modifier.padding(start = DescStartPadding, end = DescStartPadding, top = 8.dp),
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            color = colors.labelTertiary,
+        )
+        Spacer(Modifier.height(SubPageCardGap))
+        SettingsCard {
+            SettingsRow(
+                title = strings.compactThreshold,
+                value = strings.thresholdValue(thresholdPercent),
+                onClick = onOpenThreshold,
+            )
+        }
+        Text(
+            text = strings.compactThresholdDesc,
+            modifier = Modifier.padding(start = DescStartPadding, end = DescStartPadding, top = 8.dp),
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            color = colors.labelTertiary,
+        )
+        Spacer(Modifier.height(24.dp))
+    }
+}

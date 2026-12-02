@@ -55,6 +55,8 @@ import com.opends.chat.render.renderShareImageAsync
 import com.opends.chat.feature.chat.ui.AppIcons
 import com.opends.chat.feature.chat.ui.ChatInputDock
 import com.opends.chat.feature.chat.ui.ChatTopBar
+import com.opends.chat.feature.chat.ui.ContextInfoDialog
+import com.opends.chat.feature.chat.ui.formatTokenCount
 import com.opends.chat.feature.chat.ui.HomeGreetings
 import com.opends.chat.feature.chat.ui.HomeGreeting
 import com.opends.chat.feature.chat.ui.MessageContextMenu
@@ -77,6 +79,7 @@ import com.opends.chat.feature.chat.ui.VoiceInputOverlay
 import com.opends.chat.feature.chat.ui.VoiceOverlayPhase
 import com.opends.chat.feature.chat.ui.rememberRecentPhotos
 import java.io.File
+import java.util.Locale
 import java.util.Random
 import kotlinx.coroutines.launch
 
@@ -131,6 +134,7 @@ fun ChatRoute(
     var shareSelected by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var sharePreview by remember { mutableStateOf<Bitmap?>(null) }
     var shareGenerating by remember { mutableStateOf(false) }
+    var contextDialogVisible by remember { mutableStateOf(false) }
     val shareGroups = remember(state.messages) { buildShareGroups(state.messages) }
     val darkTheme = OdTheme.isDark
 
@@ -310,9 +314,22 @@ fun ChatRoute(
             .imePadding(),
     ) {
         if (shareAnchorId == null) Column(modifier = Modifier.fillMaxSize()) {
+            val contextLabel = if (state.hasMessages && state.contextTokens > 0) {
+                "上下文 ${formatTokenCount(state.contextTokens)} · " +
+                    String.format(Locale.US, "%.1f%%", state.contextPercent) +
+                    if (state.compacted) " · 已压缩" else ""
+            } else {
+                null
+            }
             ChatTopBar(
                 title = if (state.hasMessages) state.title else null,
                 autoRead = state.autoRead,
+                contextLabel = contextLabel,
+                onOpenContext = if (contextLabel != null) {
+                    { contextDialogVisible = true }
+                } else {
+                    null
+                },
                 onOpenSider = onOpenSider,
                 onToggleAutoRead = {
                     viewModel.toggleAutoRead()
@@ -557,6 +574,22 @@ fun ChatRoute(
                     )
                 }
             }
+        }
+        if (contextDialogVisible) {
+            ContextInfoDialog(
+                usedTokens = state.contextTokens,
+                windowTokens = state.contextWindow,
+                thresholdPercent = state.compactThresholdPercent,
+                autoCompact = state.autoCompact,
+                compacted = state.compacted,
+                compacting = state.compacting,
+                canCompact = state.hasMessages,
+                onCompact = {
+                    contextDialogVisible = false
+                    viewModel.compactNow()
+                },
+                onDismiss = { contextDialogVisible = false },
+            )
         }
         if (micDialogVisible) {
             MicPermissionDialog(

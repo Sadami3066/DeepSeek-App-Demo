@@ -64,76 +64,43 @@ fun MessageList(
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var follow by remember { mutableStateOf(true) }
+    val controller = rememberChatScrollController(listState)
     val density = LocalDensity.current
-    val thresholdPx = with(density) { STICKY_THRESHOLD_DP.dp.toPx() }
     val switcherTops = remember { HashMap<Long, Float>() }
     var switcherTick by remember { mutableIntStateOf(0) }
     var versionAnchor by remember { mutableStateOf<VersionAnchor?>(null) }
 
-    fun nearBottom(): Boolean {
-        val info = listState.layoutInfo
-        if (info.totalItemsCount == 0) return true
-        val last = info.visibleItemsInfo.lastOrNull() ?: return true
-        if (last.index < info.totalItemsCount - 1) return false
-        return (last.offset + last.size) - info.viewportEndOffset <= thresholdPx
-    }
-
-    LaunchedEffect(listState) {
-        var previousIndex = listState.firstVisibleItemIndex
-        var previousOffset = listState.firstVisibleItemScrollOffset
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (nearBottom()) {
-                    follow = true
-                } else if (index < previousIndex || (index == previousIndex && offset < previousOffset)) {
-                    follow = false
-                }
-                previousIndex = index
-                previousOffset = offset
+    var anchoredSessionId by remember { mutableStateOf<String?>(null) }
+    var knownCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.sessionId, state.loaded, state.messages.size) {
+        val session = state.sessionId ?: return@LaunchedEffect
+        if (state.loaded && state.messages.isNotEmpty() && anchoredSessionId != session) {
+            anchoredSessionId = session
+            knownCount = state.messages.size
+            withFrameNanos { }
+            controller.jumpToBottom(animate = false)
+            return@LaunchedEffect
+        }
+        if (anchoredSessionId == session) {
+            val grew = state.messages.size > knownCount
+            knownCount = state.messages.size
+            if (grew && state.messages.isNotEmpty() && controller.following) {
+                controller.jumpToBottom(animate = scrollMotionEnabled())
             }
-    }
-
-    var lastMessageCount by remember { mutableStateOf(state.messages.size) }
-    val lastContentLength = state.messages.lastOrNull()?.let(::contentLength) ?: 0
-    LaunchedEffect(state.messages.size, lastContentLength, state.streaming) {
-        val grew = state.messages.size > lastMessageCount
-        lastMessageCount = state.messages.size
-        if (follow && state.messages.isNotEmpty() && (grew || state.streaming)) {
-            listState.scrollToItem(state.messages.lastIndex, Int.MAX_VALUE / 2)
         }
     }
+
+    ChatScrollFollowEffect(controller = controller, streaming = state.streaming)
 
     val viewportHeight by remember { derivedStateOf { listState.layoutInfo.viewportSize.height } }
-    LaunchedEffect(viewportHeight) {
-        if (follow && state.messages.isNotEmpty()) {
-            listState.scrollToItem(state.messages.lastIndex, Int.MAX_VALUE / 2)
-        }
-    }
-
     val imeVisible = WindowInsets.isImeVisible
-    LaunchedEffect(imeVisible) {
-        if (follow && state.messages.isNotEmpty()) {
-            listState.scrollToItem(state.messages.lastIndex, Int.MAX_VALUE / 2)
-        }
-    }
-
-    val followState = rememberUpdatedState(follow)
-    LaunchedEffect(state.streaming) {
-        if (!state.streaming) return@LaunchedEffect
-        while (followState.value) {
-            withFrameNanos { }
-            if (!followState.value) break
-            val count = listState.layoutInfo.totalItemsCount
-            if (count > 0) {
-                listState.scrollToItem(count - 1, Int.MAX_VALUE / 2)
-            }
-        }
+    LaunchedEffect(viewportHeight, imeVisible) {
+        controller.anchorToBottom()
     }
 
     fun onVersionSelected(messageId: Long, siblingId: Long, anchorTop: Float) {
         if (state.streaming) return
-        follow = false
+        controller.disengage()
         switcherTops.remove(siblingId)
         versionAnchor = VersionAnchor(siblingId, anchorTop)
         onSelectVersion(messageId, siblingId)
@@ -168,9 +135,8 @@ fun MessageList(
         val target = scrollToMessageId ?: return@LaunchedEffect
         val index = state.messages.indexOfFirst { it.id == target }
         if (index < 0) return@LaunchedEffect
-        follow = false
         withFrameNanos { }
-        listState.scrollToItem(index, with(density) { RevealTopPadding.roundToPx() })
+        controller.jumpToItem(index, with(density) { RevealTopPadding.roundToPx() })
         onScrollToMessageHandled()
     }
 
@@ -226,15 +192,9 @@ fun MessageList(
             }
         }
         ScrollToBottomButton(
-            visible = !follow,
+            visible = controller.showJumpToBottom,
             onClick = {
-                follow = true
-                scope.launch {
-                    listState.scrollToItem(
-                        (state.messages.size - 1).coerceAtLeast(0),
-                        Int.MAX_VALUE / 2,
-                    )
-                }
+                scope.launch { controller.jumpToBottom(animate = scrollMotionEnabled()) }
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)

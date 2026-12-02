@@ -197,6 +197,7 @@ internal class ChatClientImpl(
         if (index < 0) throw userError("该消息不在当前对话中")
         val original = path[index]
         if (original.role != Role.USER) throw userError("只能编辑提问")
+        if (session.compaction != null) store.clearCompaction(sessionId)
         val originalItems = FragmentCodec.parse(original.fragmentsJson)
         val files = WireCodec.filesOf(originalItems)
         if (text.isEmpty() && files.isEmpty()) throw userError("请输入内容")
@@ -308,6 +309,30 @@ internal class ChatClientImpl(
         )
     }
 
+    override suspend fun compactNow(sessionId: String): Result<Unit> = guarded {
+        val session = store.getSession(sessionId) ?: throw userError("会话不存在")
+        if (!wire.hasApiKey()) throw userError("请先在设置中填写 API Key")
+        val stored = store.loadStoredMessages(sessionId)
+        val path = visiblePath(stored, session.currentMessageId)
+        val plan = CompactPlanner.plan(path, session.compaction?.cutMessageId, ContextBudget.RETAIN_TOKENS)
+            ?: throw userError("当前对话还没有可以压缩的内容")
+        generationState.value = GenerationState.Compacting(sessionId)
+        performCompaction(sessionId, session, plan)
+    }
+
+    private fun describeFailure(failure: Throwable, text: String, usedBackup: Boolean): String {
+        if (!usedBackup) {
+            val api = failure as? ApiException
+            val quota = api != null &&
+                (api.condition == ApiCondition.UNAUTHORIZED || api.condition == ApiCondition.INSUFFICIENT_BALANCE)
+            if (quota && settings.state.value.backupApiKey.isBlank()) {
+                return "$text。可在「设置 → 备用 Key」中填写备用 Key，自动切换后继续"
+            }
+            return text
+        }
+        return "备用 Key 请求失败：$text"
+    }
+
     private suspend fun guarded(block: suspend () -> Unit): Result<Unit> {
         if (!busy.compareAndSet(false, true)) {
             return Result.failure(userError("正在生成回复，请稍候"))
@@ -387,6 +412,9 @@ internal class ChatClientImpl(
             store.updateMessage(setup.sessionId, message, FragmentCodec.encode(WireCodec.canonical(assembler.blocks)))
         }
 
+        val sessionAfterCompact = autoCompactIfNeeded(setup)
+        val compaction = sessionAfterCompact?.compaction
+        val system = CompactionPrompt.systemPrompt(ChatRequestBuilder.SYSTEM_PROMPT, compaction?.summary)
         val uploads = store.allUploads()
         val assemblerForRequest = RequestAssembler(uploads)
         val reminder = LatestReminder.build(settings.state.value)
@@ -396,8 +424,10 @@ internal class ChatClientImpl(
             reminder = reminder,
             prefixBlocks = setup.prefixBlocks,
             includeThinking = setup.thinkingEnabled,
+            compaction = compaction,
         )
         val needsBeta = messages.toString().contains("\"file_id\"")
+        var backupMessages: JsonArray? = null
         generationState.value = GenerationState.Streaming(
             sessionId = setup.sessionId,
             assistantMessageId = setup.assistantId,
@@ -408,6 +438,7 @@ internal class ChatClientImpl(
         var includeReadUrl = true
         var titleEnabled = setup.titleEnabled
         var capabilityRetry = false
+        var usedBackup = false
         var failure: Throwable? = null
         var cancelled = false
         var cancellation: CancellationException? = null
@@ -415,13 +446,36 @@ internal class ChatClientImpl(
             failure = null
             cancelled = false
             cancellation = null
-            val body = buildRequestBody(
-                messages,
-                setup.thinkingEnabled,
-                setup.searchEnabled,
-                titleEnabled,
-                includeReadUrl,
-            )
+            val body = if (usedBackup) {
+                val backup = backupMessages ?: assemblerForRequest.buildMessages(
+                    history = setup.history,
+                    currentUserItems = setup.currentUserItems,
+                    reminder = null,
+                    prefixBlocks = setup.prefixBlocks,
+                    includeThinking = setup.thinkingEnabled,
+                    compaction = compaction,
+                    includeReminder = false,
+                ).also { backupMessages = it }
+                ChatRequestBuilder.build(
+                    messages = backup,
+                    thinkingEnabled = setup.thinkingEnabled,
+                    searchEnabled = false,
+                    titleEnabled = false,
+                    includeReadUrl = false,
+                    model = BackupProvider.MODEL,
+                    system = system,
+                )
+            } else {
+                ChatRequestBuilder.build(
+                    messages = messages,
+                    thinkingEnabled = setup.thinkingEnabled,
+                    searchEnabled = setup.searchEnabled,
+                    titleEnabled = titleEnabled,
+                    includeReadUrl = includeReadUrl,
+                    model = ChatRequestBuilder.MODEL,
+                    system = system,
+                )
+            }
             val events = Channel<Pair<String?, JsonObject>>(Channel.UNLIMITED)
             try {
                 coroutineScope {
@@ -431,16 +485,25 @@ internal class ChatClientImpl(
                         try {
                             while (true) {
                                 try {
-                                    wire.streamMessages(
-                                        body = body,
-                                        listener = object : StreamListener {
-                                            override fun onEvent(event: String?, data: JsonObject) {
-                                                started = true
-                                                events.trySend(event to data)
-                                            }
-                                        },
-                                        extraHeaders = if (needsBeta) mapOf("anthropic-beta" to WireClient.FILES_BETA) else emptyMap(),
-                                    )
+                                    val listener = object : StreamListener {
+                                        override fun onEvent(event: String?, data: JsonObject) {
+                                            started = true
+                                            events.trySend(event to data)
+                                        }
+                                    }
+                                    if (usedBackup) {
+                                        wire.streamBackupMessages(setup.sessionId, body, listener)
+                                    } else {
+                                        wire.streamMessages(
+                                            body = body,
+                                            listener = listener,
+                                            extraHeaders = if (needsBeta) {
+                                                mapOf("anthropic-beta" to WireClient.FILES_BETA)
+                                            } else {
+                                                emptyMap()
+                                            },
+                                        )
+                                    }
                                     return@launch
                                 } catch (error: ApiException) {
                                     val retry = !started && attempt < 1 && (
@@ -483,6 +546,18 @@ internal class ChatClientImpl(
             } catch (error: Throwable) {
                 failure = error
             }
+            if (!cancelled && !usedBackup && canFallbackToBackup(failure, assembler.sawAnyEvent, needsBeta)) {
+                usedBackup = true
+                includeReadUrl = false
+                titleEnabled = false
+                ErrorLog.record(
+                    category = "对话",
+                    summary = "主 Key 不可用，切换备用 Key",
+                    detail = "session=${setup.sessionId}, reason=${failure?.message.orEmpty().take(240)}",
+                )
+                delay(200)
+                continue
+            }
             if (!cancelled && canRetryWithoutTools(failure, setup, capabilityRetry)) {
                 capabilityRetry = true
                 includeReadUrl = false
@@ -497,18 +572,120 @@ internal class ChatClientImpl(
             }
             break
         }
+        if (usedBackup && failure == null && !cancelled) {
+            assembler.blocks.add(WireBlock.Notice(backupNotice(setup.searchEnabled), "INFO"))
+            ErrorLog.record("对话", "已使用备用 Key 生成回复", "session=${setup.sessionId}")
+        }
         withContext(NonCancellable) {
             settle(
-                session = session,
+                session = sessionAfterCompact ?: session,
                 setup = setup,
                 ui = ui,
                 assembler = assembler,
                 failure = failure,
                 cancelled = cancelled,
                 stopRequested = stopRequested || cancelled,
+                usedBackup = usedBackup,
             )
         }
         cancellation?.let { throw it }
+    }
+
+    private suspend fun autoCompactIfNeeded(setup: StreamSetup): SessionInfo? {
+        val session = store.getSession(setup.sessionId) ?: return null
+        val current = settings.state.value
+        if (!current.autoCompact) return null
+        val threshold = ContextBudget.thresholdTokens(current.compactThresholdPercent)
+        if (session.contextTokens.toLong() < threshold) return null
+        val plan = CompactPlanner.plan(setup.history, session.compaction?.cutMessageId, ContextBudget.RETAIN_TOKENS)
+            ?: return null
+        generationState.value = GenerationState.Streaming(
+            sessionId = setup.sessionId,
+            assistantMessageId = setup.assistantId,
+            thinkingActive = false,
+            compacting = true,
+        )
+        return try {
+            performCompaction(setup.sessionId, session, plan)
+            store.getSession(setup.sessionId) ?: session
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            ErrorLog.record("上下文", "自动压缩失败", "session=${setup.sessionId}", error)
+            session
+        } finally {
+            generationState.value = GenerationState.Streaming(
+                sessionId = setup.sessionId,
+                assistantMessageId = setup.assistantId,
+                thinkingActive = false,
+            )
+        }
+    }
+
+    private suspend fun performCompaction(sessionId: String, session: SessionInfo, plan: CutPlan) {
+        val transcript = CompactionPrompt.transcript(session.compaction?.summary, plan.rounds)
+        val summary = summarize(transcript, sessionId)
+        if (summary.isBlank()) throw ApiException.protocol("上下文压缩失败：摘要为空")
+        val contextTokens = estimateCompactedTokens(summary, plan)
+        store.setCompaction(sessionId, summary, plan.cutMessageId, contextTokens)
+        ErrorLog.record(
+            "上下文",
+            "上下文已压缩",
+            "rounds=${plan.rounds.size}, compactedTokens=${plan.compactedTokens}, summaryChars=${summary.length}",
+        )
+    }
+
+    private suspend fun summarize(transcript: String, sessionId: String): String {
+        val assembler = StreamAssembler()
+        val listener = object : StreamListener {
+            override fun onEvent(event: String?, data: JsonObject) {
+                assembler.onEvent(event, data)
+            }
+        }
+        try {
+            wire.streamMessages(
+                CompactionPrompt.requestBody(transcript, ChatRequestBuilder.MODEL),
+                listener,
+            )
+        } catch (error: ApiException) {
+            val backup = settings.state.value.backupApiKey.trim()
+            if (backup.isEmpty() || assembler.sawAnyEvent || !canFallbackCondition(error)) throw error
+            ErrorLog.record("上下文", "压缩请求切换备用 Key", "reason=${error.message.orEmpty().take(200)}")
+            wire.streamBackupMessages(
+                sessionId,
+                CompactionPrompt.requestBody(transcript, BackupProvider.MODEL),
+                listener,
+            )
+        }
+        if (assembler.stopReason == "max_tokens") throw ApiException.protocol("上下文压缩失败：摘要被截断")
+        return WireCodec.plainText(assembler.blocks).trim()
+    }
+
+    private fun canFallbackToBackup(failure: Throwable?, sawEvent: Boolean, hasFiles: Boolean): Boolean {
+        if (sawEvent) return false
+        if (hasFiles) return false
+        if (settings.state.value.backupApiKey.isBlank()) return false
+        val api = failure as? ApiException ?: return false
+        return canFallbackCondition(api)
+    }
+
+    private fun canFallbackCondition(error: ApiException): Boolean = when (error.condition) {
+        ApiCondition.UNAUTHORIZED,
+        ApiCondition.INSUFFICIENT_BALANCE,
+        ApiCondition.RATE_LIMITED,
+        ApiCondition.SERVER_BUSY -> true
+        else -> false
+    }
+
+    private fun estimateCompactedTokens(summary: String, plan: CutPlan): Int {
+        val tail = plan.tail.sumOf { CompactPlanner.estimateRound(it) }
+        return (ContextBudget.estimateTokens(summary) + tail + 512L).toInt()
+    }
+
+    private fun backupNotice(searchEnabled: Boolean): String = if (searchEnabled) {
+        "主 Key 不可用，本条回复由备用 Key 生成；备用 Key 不提供联网搜索。"
+    } else {
+        "主 Key 不可用，本条回复由备用 Key 生成。"
     }
 
     private fun canRetryWithoutTools(failure: Throwable?, setup: StreamSetup, alreadyRetried: Boolean): Boolean {
@@ -530,6 +707,7 @@ internal class ChatClientImpl(
         failure: Throwable?,
         cancelled: Boolean,
         stopRequested: Boolean,
+        usedBackup: Boolean,
     ) {
         val blocks = assembler.blocks
         val stopReason = assembler.stopReason
@@ -558,7 +736,7 @@ internal class ChatClientImpl(
                 if (mapped.first == MessageStatus.CONTENT_FILTER) {
                     template = mapped.second
                 } else {
-                    failureText = mapped.second.takeIf { it.isNotBlank() }
+                    failureText = describeFailure(failure, mapped.second, usedBackup).takeIf { it.isNotBlank() }
                 }
                 keepContinuable = false
             }
@@ -615,6 +793,10 @@ internal class ChatClientImpl(
             store.publish(setup.sessionId, ui.toList())
             store.updateMessage(setup.sessionId, ui[index], FragmentCodec.encode(items))
         }
+        val usage = assembler.totalUsage()
+        if (usage > 0 && !cancelled) {
+            store.setContextTokens(setup.sessionId, usage)
+        }
         val titleStatusAllowed = status == MessageStatus.FINISHED ||
             (status == MessageStatus.INCOMPLETE && stopReason == "max_tokens")
         if (assembler.title != null && setup.titleEnabled && titleStatusAllowed &&
@@ -658,20 +840,6 @@ internal class ChatClientImpl(
         }
         return MessageStatus.FAILED to failure.userText()
     }
-
-    private fun buildRequestBody(
-        messages: JsonArray,
-        thinkingEnabled: Boolean,
-        searchEnabled: Boolean,
-        titleEnabled: Boolean,
-        includeReadUrl: Boolean,
-    ): JsonObject = ChatRequestBuilder.build(
-        messages,
-        thinkingEnabled,
-        searchEnabled,
-        titleEnabled,
-        includeReadUrl,
-    )
 
     private fun decorateFiles(fragments: List<Fragment>, files: List<Fragment.File>): List<Fragment> {
         val byId = files.associateBy { it.fileId }

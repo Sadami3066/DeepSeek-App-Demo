@@ -11,6 +11,7 @@ import com.opends.chat.core.voice.VoiceServiceImpl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -41,6 +42,7 @@ internal class CoreGraph(context: Context) {
             sessionStore.recoverInterruptedMessages()
             sessionStore.pruneEmptySessions()
         }
+        scope.launch { runCatching { sessionStore.loadSessionsNow() } }
         OpenDSApi.attach(wireClient, sessionStore, settingsStore) { settingsStore.baseUrl() }
         OpenDSApi.attachChat(chatClient)
         OpenDSApi.attachVoice(voiceService)

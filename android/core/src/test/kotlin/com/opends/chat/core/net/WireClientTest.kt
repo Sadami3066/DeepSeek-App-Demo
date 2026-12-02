@@ -26,6 +26,7 @@ class WireClientTest {
         object : WireSettings {
             override fun apiKey(): String = "sk-test"
             override fun baseUrl(): String = "http://127.0.0.1:${server.address.port}"
+            override fun backupApiKey(): String = ""
         },
         client,
     )

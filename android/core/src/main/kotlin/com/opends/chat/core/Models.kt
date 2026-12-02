@@ -7,6 +7,14 @@ data class SessionInfo(
     val currentMessageId: Long? = null,
     val insertedAt: Long = 0L,
     val updatedAt: Long = 0L,
+    val contextTokens: Int = 0,
+    val compaction: SessionCompaction? = null,
+)
+
+data class SessionCompaction(
+    val summary: String,
+    val cutMessageId: Long,
+    val compactedAt: Long = 0L,
 )
 
 enum class Role { USER, ASSISTANT }
@@ -113,6 +121,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 data class AppSettings(
     val apiKey: String = "",
     val apiBaseUrl: String = "https://api.deepseek.com",
+    val backupApiKey: String = "",
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val languageTag: String = "zh-CN",
     val ttsVoice: String = "mira",
@@ -123,6 +132,8 @@ data class AppSettings(
     val fontSizeLevel: Int = 0,
     val inputMode: String = "Text",
     val thinkingAutoFold: Boolean = true,
+    val autoCompact: Boolean = true,
+    val compactThresholdPercent: Int = 80,
 )
 
 data class ImportResult(
@@ -139,5 +150,7 @@ sealed interface GenerationState {
         val sessionId: String,
         val assistantMessageId: Long,
         val thinkingActive: Boolean = false,
+        val compacting: Boolean = false,
     ) : GenerationState
+    data class Compacting(val sessionId: String) : GenerationState
 }

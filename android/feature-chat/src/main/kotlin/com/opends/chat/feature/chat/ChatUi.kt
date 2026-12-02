@@ -64,6 +64,11 @@ data class ChatUiState(
     val searchPanel: SearchPanelState? = null,
     val autoRead: Boolean = false,
     val thinkingAutoFold: Boolean = true,
+    val contextTokens: Int = 0,
+    val contextWindow: Int = 1_048_576,
+    val autoCompact: Boolean = true,
+    val compactThresholdPercent: Int = 80,
+    val compacted: Boolean = false,
 ) {
     val streamingMessageId: Long?
         get() = (generation as? GenerationState.Streaming)?.assistantMessageId
@@ -71,4 +76,13 @@ data class ChatUiState(
     val hasMessages: Boolean get() = messages.isNotEmpty()
 
     val streaming: Boolean get() = generation is GenerationState.Streaming
+
+    val compacting: Boolean
+        get() = generation is GenerationState.Compacting ||
+            (generation as? GenerationState.Streaming)?.compacting == true
+
+    val busy: Boolean get() = streaming || compacting
+
+    val contextPercent: Float
+        get() = if (contextWindow <= 0) 0f else (contextTokens.toFloat() / contextWindow * 100f).coerceAtMost(100f)
 }

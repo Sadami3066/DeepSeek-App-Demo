@@ -476,3 +476,129 @@ fun MicPermissionDialog(
         }
     }
 }
+
+internal fun formatTokenCount(tokens: Int): String = when {
+    tokens >= 1_000_000 -> {
+        val value = tokens / 1_000_000.0
+        val text = if (value >= 10) String.format(java.util.Locale.US, "%.1f", value) else String.format(java.util.Locale.US, "%.2f", value)
+        text.trimEnd('0').trimEnd('.') + "M"
+    }
+    tokens >= 10_000 -> String.format(java.util.Locale.US, "%.1f", tokens / 1_000.0).trimEnd('0').trimEnd('.') + "K"
+    tokens >= 1_000 -> String.format(java.util.Locale.US, "%.1f", tokens / 1_000.0).trimEnd('0').trimEnd('.') + "K"
+    else -> tokens.toString()
+}
+
+@Composable
+fun ContextInfoDialog(
+    usedTokens: Int,
+    windowTokens: Int,
+    thresholdPercent: Int,
+    autoCompact: Boolean,
+    compacted: Boolean,
+    compacting: Boolean,
+    canCompact: Boolean,
+    onCompact: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = OdTheme.colors
+    val percent = if (windowTokens <= 0) 0.0 else usedTokens.toDouble() / windowTokens * 100.0
+    androidx.compose.ui.window.Dialog(onDismissRequest = { if (!compacting) onDismiss() }) {
+        Column(
+            modifier = Modifier
+                .width(300.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(palette.menu),
+        ) {
+            Text(
+                text = "上下文",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 22.dp, start = 24.dp, end = 24.dp),
+                color = palette.labelPrimary,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            )
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 14.dp)) {
+                ContextRow("已用", "${formatTokenCount(usedTokens)} / ${formatTokenCount(windowTokens)} tokens")
+                ContextRow("占比", String.format(java.util.Locale.US, "%.1f%%", percent))
+                ContextRow("自动压缩", if (autoCompact) "已开启 · 超过 $thresholdPercent% 时触发" else "已关闭")
+                ContextRow("状态", if (compacted) "已压缩" else "未压缩")
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(0.92.dp)
+                    .background(palette.dividerStrong.copy(alpha = 0.36f)),
+            )
+            Row(Modifier.fillMaxWidth().height(56.5.dp)) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickableNoIndication(onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "关闭",
+                        color = palette.labelSecondary,
+                        fontSize = 16.sp,
+                        lineHeight = 22.sp,
+                    )
+                }
+                Box(
+                    Modifier
+                        .width(0.92.dp)
+                        .fillMaxHeight()
+                        .background(palette.dividerStrong.copy(alpha = 0.36f)),
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(
+                            if (canCompact && !compacting) {
+                                Modifier.clickableNoIndication(onCompact)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (compacting) "正在压缩…" else "立即压缩",
+                        color = if (canCompact && !compacting) palette.brandText else palette.labelTertiary,
+                        fontSize = 16.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContextRow(label: String, value: String) {
+    val palette = OdTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.width(76.dp),
+            color = palette.labelSecondary,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
+        Text(
+            text = value,
+            color = palette.labelPrimary,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
+    }
+}

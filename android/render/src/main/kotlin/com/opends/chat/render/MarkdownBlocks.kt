@@ -52,6 +52,7 @@ internal fun MdBlocksContent(
     modifier: Modifier = Modifier,
     gap: Dp = LocalMarkdownTypography.current.blockGap,
     nested: Boolean = false,
+    fade: StreamTextFade? = null,
 ) {
     if (blocks.isEmpty()) return
     val typography = LocalMarkdownTypography.current
@@ -66,14 +67,18 @@ internal fun MdBlocksContent(
                 else -> gap
             }
             Box(modifier = Modifier.padding(top = topGap).fillMaxWidth()) {
-                MdBlockView(block = block, nested = nested)
+                MdBlockView(
+                    block = block,
+                    nested = nested,
+                    fade = if (index == blocks.lastIndex) fade else null,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun MdBlockView(block: MdBlock, nested: Boolean) {
+private fun MdBlockView(block: MdBlock, nested: Boolean, fade: StreamTextFade? = null) {
     val colors = LocalMarkdownColors.current
     val typography = LocalMarkdownTypography.current
     val textColor = markdownTextColor()
@@ -83,7 +88,11 @@ private fun MdBlockView(block: MdBlock, nested: Boolean) {
             if (image != null) {
                 MdImage(url = image.second, alt = image.first, modifier = Modifier.fillMaxWidth())
             } else {
-                MdInlineText(raw = block.text, style = typography.body.merge(TextStyle(color = textColor)))
+                MdInlineText(
+                    raw = block.text,
+                    style = typography.body.merge(TextStyle(color = textColor)),
+                    fade = fade,
+                )
             }
         }
         is MdBlock.Heading -> {
@@ -95,9 +104,13 @@ private fun MdBlockView(block: MdBlock, nested: Boolean) {
                 5 -> typography.h5
                 else -> typography.h6
             }
-            MdInlineText(raw = block.text, style = style.merge(TextStyle(color = textColor)))
+            MdInlineText(
+                raw = block.text,
+                style = style.merge(TextStyle(color = textColor)),
+                fade = fade,
+            )
         }
-        is MdBlock.Code -> MdCodeBlockView(block)
+        is MdBlock.Code -> MdCodeBlockView(block, fade)
         is MdBlock.Quote -> Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -116,10 +129,11 @@ private fun MdBlockView(block: MdBlock, nested: Boolean) {
                 modifier = Modifier.weight(1f),
                 gap = typography.blockGap,
                 nested = true,
+                fade = fade,
             )
         }
-        is MdBlock.BulletList -> MdListView(block.items, ordered = false, start = 1, nested = nested)
-        is MdBlock.OrderedList -> MdListView(block.items, ordered = true, start = block.start, nested = nested)
+        is MdBlock.BulletList -> MdListView(block.items, ordered = false, start = 1, nested = nested, fade = fade)
+        is MdBlock.OrderedList -> MdListView(block.items, ordered = true, start = block.start, nested = nested, fade = fade)
         is MdBlock.Table -> MdTableView(block)
         is MdBlock.Math -> MathBlockView(block.latex, block.closed)
         MdBlock.Rule -> Box(
@@ -137,6 +151,7 @@ private fun MdListView(
     ordered: Boolean,
     start: Int,
     nested: Boolean,
+    fade: StreamTextFade? = null,
 ) {
     val colors = LocalMarkdownColors.current
     val typography = LocalMarkdownTypography.current
@@ -175,11 +190,13 @@ private fun MdListView(
                         )
                     }
                 }
+                val itemFade = if (index == items.lastIndex) fade else null
                 if (item.blocks.size == 1 && item.blocks[0] is MdBlock.Paragraph) {
                     MdInlineText(
                         raw = (item.blocks[0] as MdBlock.Paragraph).text,
                         style = typography.body.merge(TextStyle(color = textColor)),
                         modifier = Modifier.weight(1f),
+                        fade = itemFade,
                     )
                 } else {
                     MdBlocksContent(
@@ -187,6 +204,7 @@ private fun MdListView(
                         modifier = Modifier.weight(1f),
                         gap = typography.blockGap,
                         nested = true,
+                        fade = itemFade,
                     )
                 }
             }
@@ -195,7 +213,7 @@ private fun MdListView(
 }
 
 @Composable
-private fun MdCodeBlockView(block: MdBlock.Code) {
+private fun MdCodeBlockView(block: MdBlock.Code, fade: StreamTextFade? = null) {
     val colors = LocalMarkdownColors.current
     val typography = LocalMarkdownTypography.current
     val context = LocalContext.current
@@ -266,6 +284,12 @@ private fun MdCodeBlockView(block: MdBlock.Code) {
             MermaidView(code = block.code, isStreaming = LocalMarkdownStreaming.current)
         } else {
             val codeScrollState = rememberScrollState()
+            val codeAnnotated = if (streaming) {
+                remember(block.code) { androidx.compose.ui.text.AnnotatedString(block.code) }
+            } else {
+                rememberCodeText(block.code, block.language, colors)
+            }
+            val displayCode = if (fade != null) fade.apply(codeAnnotated, colors.syntax.root) else codeAnnotated
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -278,7 +302,7 @@ private fun MdCodeBlockView(block: MdBlock.Code) {
                     },
             ) {
                 Text(
-                    text = rememberCodeText(block.code, block.language, colors),
+                    text = displayCode,
                     style = typography.codeBlock.merge(TextStyle(color = colors.syntax.root)),
                     softWrap = false,
                     modifier = Modifier

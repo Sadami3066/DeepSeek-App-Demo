@@ -1,7 +1,9 @@
 package com.opends.chat.core.net
 
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.opends.chat.core.ErrorLog
+import com.opends.chat.core.chat.BackupProvider
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.opends.chat.core.util.array
@@ -21,6 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.BufferedSource
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 internal interface StreamListener {
@@ -75,10 +78,78 @@ internal class WireClient(
         body: JsonObject,
         listener: StreamListener,
         extraHeaders: Map<String, String> = emptyMap(),
+    ) {
+        streamAnthropic(
+            url = url(ENDPOINT_MESSAGES),
+            key = requireKey(),
+            extraHeaders = extraHeaders,
+            body = body,
+            listener = listener,
+            endpoint = ENDPOINT_MESSAGES,
+        )
+    }
+
+    suspend fun streamBackupMessages(
+        sessionId: String,
+        body: JsonObject,
+        listener: StreamListener,
+    ) {
+        val key = backupApiKey()
+        if (key.isEmpty()) throw ApiException(ApiErrorKind.HTTP, "请先在设置中填写备用 Key", 401)
+        streamAnthropic(
+            url = BackupProvider.BASE_URL + BackupProvider.ENDPOINT,
+            key = key,
+            extraHeaders = mapOf(BackupProvider.SESSION_HEADER to sessionId),
+            body = body,
+            listener = listener,
+            endpoint = ENDPOINT_BACKUP,
+        )
+    }
+
+    suspend fun verifyBackupKey(key: String) {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) throw ApiException(ApiErrorKind.HTTP, "请输入备用 Key", 401)
+        val body = JsonObject().apply {
+            addProperty("model", BackupProvider.MODEL)
+            addProperty("max_tokens", 8)
+            add("messages", JsonArray().apply {
+                add(JsonObject().apply {
+                    addProperty("role", "user")
+                    addProperty("content", BackupProvider.VERIFY_TEXT)
+                })
+            })
+            add("thinking", JsonObject().apply { addProperty("type", "disabled") })
+            addProperty("stream", false)
+        }
+        val request = Request.Builder()
+            .url(BackupProvider.BASE_URL + BackupProvider.ENDPOINT)
+            .header("x-api-key", trimmed)
+            .header(BackupProvider.SESSION_HEADER, "verify-" + UUID.randomUUID())
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .post(gson.toJson(body).toRequestBody(JSON_MEDIA))
+            .build()
+        execute(request, ENDPOINT_BACKUP).use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw httpException(response.code, response.message, raw, ENDPOINT_BACKUP)
+            val json = runCatching { JsonParser.parseString(raw) }.getOrNull()?.takeIf { it.isJsonObject }
+                ?: throw ApiException.protocol("备用 Key 验证响应无法解析")
+            if (json.asJsonObject.get("error") != null) {
+                throw ApiException.stream(apiErrorMessage(raw) ?: "备用 Key 无效")
+            }
+        }
+    }
+
+    private suspend fun streamAnthropic(
+        url: String,
+        key: String,
+        extraHeaders: Map<String, String>,
+        body: JsonObject,
+        listener: StreamListener,
+        endpoint: String,
     ) = withContext(Dispatchers.IO) {
-        val key = requireKey()
         val builder = Request.Builder()
-            .url(url(ENDPOINT_MESSAGES))
+            .url(url)
             .header("x-api-key", key)
             .header("Accept", "text/event-stream")
             .header("Content-Type", "application/json")
@@ -91,16 +162,16 @@ internal class WireClient(
                 call.execute()
             } catch (error: IOException) {
                 if (call.isCanceled()) throw ApiException.interrupted("已停止生成")
-                throw ApiException.network(error, ENDPOINT_MESSAGES)
+                throw ApiException.network(error, endpoint)
             }
             response.use { resp ->
-                if (!resp.isSuccessful) throw httpException(resp, ENDPOINT_MESSAGES)
+                if (!resp.isSuccessful) throw httpException(resp, endpoint)
                 val contentType = resp.header("Content-Type").orEmpty()
                 if (!contentType.contains("text/event-stream", ignoreCase = true)) {
                     val raw = runCatching { resp.body?.string() }.getOrNull().orEmpty()
                     ErrorLog.record(
                         category = "接口",
-                        summary = "$ENDPOINT_MESSAGES 返回非流式响应",
+                        summary = "$endpoint 返回非流式响应",
                         detail = "content-type=$contentType, body=${raw.take(400)}",
                     )
                     throw ApiException.stream(apiErrorMessage(raw) ?: "响应格式异常")
@@ -110,7 +181,7 @@ internal class WireClient(
                     readSse(source, listener)
                 } catch (error: IOException) {
                     if (call.isCanceled()) throw ApiException.interrupted("已停止生成")
-                    throw ApiException.network(error, ENDPOINT_MESSAGES)
+                    throw ApiException.network(error, endpoint)
                 }
             }
         } finally {
@@ -304,6 +375,8 @@ internal class WireClient(
         throw ApiException.network(error, endpoint)
     }
 
+    private fun backupApiKey(): String = settings.backupApiKey().trim()
+
     private fun requireKey(): String {
         val key = settings.apiKey().trim()
         if (key.isEmpty()) throw ApiException(ApiErrorKind.HTTP, "请先在设置中填写 API Key", 401)
@@ -327,6 +400,7 @@ internal class WireClient(
     companion object {
         const val FILES_BETA = "files-api-2025-04-14"
         private const val ENDPOINT_MODELS = "/models"
+        private const val ENDPOINT_BACKUP = "backup/v1/messages"
         private const val ENDPOINT_MESSAGES = "/anthropic/v1/messages"
         private const val ENDPOINT_FILES = "/anthropic/v1/files"
         private const val ENDPOINT_ASR = "/v1/tools/asr"

@@ -50,6 +50,7 @@ class CitationTest {
                 object : WireSettings {
                     override fun apiKey(): String = "sk-citation"
                     override fun baseUrl(): String = "http://127.0.0.1:${server.address.port}"
+                    override fun backupApiKey(): String = ""
                 },
                 OkHttpClient(),
             ).streamMessages(JsonObject(), object : StreamListener {

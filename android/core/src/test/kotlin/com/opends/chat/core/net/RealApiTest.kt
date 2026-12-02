@@ -34,6 +34,7 @@ class RealApiTest {
     private fun settings(key: String): WireSettings = object : WireSettings {
         override fun apiKey(): String = key
         override fun baseUrl(): String = "https://api.deepseek.com"
+        override fun backupApiKey(): String = ""
     }
 
     private val client: OkHttpClient = OkHttpClient.Builder()

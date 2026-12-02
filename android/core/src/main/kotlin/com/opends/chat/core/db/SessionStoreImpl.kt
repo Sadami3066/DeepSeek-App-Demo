@@ -8,6 +8,7 @@ import com.opends.chat.core.ChatMessage
 import com.opends.chat.core.Fragment
 import com.opends.chat.core.MessageStatus
 import com.opends.chat.core.Role
+import com.opends.chat.core.SessionCompaction
 import com.opends.chat.core.SessionInfo
 import com.opends.chat.core.SessionStore
 import com.opends.chat.core.util.TimeFormats
@@ -72,12 +73,15 @@ internal class SessionStoreImpl(
     private val cache = ConcurrentHashMap<String, MutableStateFlow<List<ChatMessage>>>()
     private val loadedSessions = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val loadMutex = Mutex()
-    private val sessionsRevision = MutableStateFlow(0L)
+    private val sessionsState = MutableStateFlow<List<SessionInfo>>(emptyList())
+    private val sessionsMutex = Mutex()
+    @Volatile
+    private var sessionsLoaded = false
 
-    override fun observeSessions(): Flow<List<SessionInfo>> = sessionsRevision
-        .map { loadSessions() }
-        .flowOn(Dispatchers.IO)
-        .distinctUntilChanged()
+    override fun observeSessions(): Flow<List<SessionInfo>> = flow {
+        ensureSessionsLoaded()
+        emitAll(sessionsState)
+    }.flowOn(Dispatchers.IO).distinctUntilChanged()
 
     override suspend fun createSession(): SessionInfo {
         val id = UUID.randomUUID().toString()
@@ -100,7 +104,6 @@ internal class SessionStoreImpl(
         }
         cache[id] = MutableStateFlow(emptyList())
         loadedSessions.add(id)
-        sessionsRevision.update { it + 1 }
         return SessionInfo(
             id = id,
             title = null,
@@ -124,13 +127,13 @@ internal class SessionStoreImpl(
         }
         cache.remove(sessionId)
         loadedSessions.remove(sessionId)
-        sessionsRevision.update { it + 1 }
+        removeSessionFromCache(sessionId)
     }
 
     override suspend fun renameSession(sessionId: String, title: String) {
         val value = title.trim().ifEmpty { null }
         withDatabase { db -> updateSessionColumns(db, sessionId, title = value, setTitle = true, touch = true) }
-        sessionsRevision.update { it + 1 }
+        upsertSessionCache(sessionId)
     }
 
     override suspend fun setPinned(sessionId: String, pinned: Boolean) {
@@ -139,7 +142,7 @@ internal class SessionStoreImpl(
             values.put("pinned", if (pinned) 1 else 0)
             db.update(DatabaseHelper.SESSION_LIST, values, "id = ?", arrayOf(sessionId))
         }
-        sessionsRevision.update { it + 1 }
+        upsertSessionCache(sessionId)
     }
 
     override suspend fun loadMessages(sessionId: String): List<ChatMessage> {
@@ -156,7 +159,7 @@ internal class SessionStoreImpl(
 
     override suspend fun setCurrentMessage(sessionId: String, messageId: Long) {
         withDatabase { db -> updateSessionColumns(db, sessionId, currentMessageId = messageId, setCurrent = true, touch = true) }
-        sessionsRevision.update { it + 1 }
+        upsertSessionCache(sessionId)
     }
 
     override suspend fun deleteBranch(sessionId: String, messageId: Long) {
@@ -190,14 +193,17 @@ internal class SessionStoreImpl(
             }
         }
         publish(sessionId, readMessages(sessionId))
-        sessionsRevision.update { it + 1 }
+        upsertSessionCache(sessionId)
     }
 
     suspend fun getSession(sessionId: String): SessionInfo? = withDatabase { db ->
         sessionById(db, sessionId)
     }
 
-    suspend fun loadSessionsNow(): List<SessionInfo> = withContext(Dispatchers.IO) { loadSessions() }
+    suspend fun loadSessionsNow(): List<SessionInfo> {
+        ensureSessionsLoaded()
+        return sessionsState.value
+    }
 
     suspend fun recoverInterruptedMessages(): Int {
         val recovered = withDatabase { db ->
@@ -206,7 +212,6 @@ internal class SessionStoreImpl(
         if (recovered > 0) {
             cache.clear()
             loadedSessions.clear()
-            sessionsRevision.update { it + 1 }
         }
         return recovered
     }
@@ -258,14 +263,46 @@ internal class SessionStoreImpl(
         withDatabase { db -> writeMessage(db, sessionId, message, fragmentsJson) }
     }
 
+    suspend fun setContextTokens(sessionId: String, tokens: Int) {
+        withDatabase { db ->
+            val values = ContentValues()
+            values.put("context_tokens", tokens.coerceAtLeast(0))
+            db.update(DatabaseHelper.SESSION_LIST, values, "id = ?", arrayOf(sessionId))
+        }
+        upsertSessionCache(sessionId)
+    }
+
+    suspend fun setCompaction(sessionId: String, summary: String, cutMessageId: Long, contextTokens: Int) {
+        withDatabase { db ->
+            val values = ContentValues()
+            values.put("compact_summary", summary)
+            values.put("compact_cut_message_id", cutMessageId)
+            values.put("compacted_at", TimeFormats.nowEpochSeconds())
+            values.put("context_tokens", contextTokens.coerceAtLeast(0))
+            db.update(DatabaseHelper.SESSION_LIST, values, "id = ?", arrayOf(sessionId))
+        }
+        upsertSessionCache(sessionId)
+    }
+
+    suspend fun clearCompaction(sessionId: String) {
+        withDatabase { db ->
+            val values = ContentValues()
+            values.putNull("compact_summary")
+            values.putNull("compact_cut_message_id")
+            values.put("compacted_at", 0.0)
+            db.update(DatabaseHelper.SESSION_LIST, values, "id = ?", arrayOf(sessionId))
+        }
+        upsertSessionCache(sessionId)
+    }
+
     suspend fun touchSession(sessionId: String) {
         withDatabase { db -> updateSessionColumns(db, sessionId, touch = true) }
-        sessionsRevision.update { it + 1 }
+        upsertSessionCache(sessionId)
     }
 
     suspend fun setSessionTitle(sessionId: String, title: String?) {
         withDatabase { db -> updateSessionColumns(db, sessionId, title = title, setTitle = true, touch = true) }
-        sessionsRevision.update { it + 1 }
+        upsertSessionCache(sessionId)
     }
 
     suspend fun sessionExists(sessionId: String): Boolean = getSession(sessionId) != null
@@ -350,7 +387,7 @@ internal class SessionStoreImpl(
         }
         cache.clear()
         loadedSessions.clear()
-        sessionsRevision.update { it + 1 }
+        refreshSessionsCache()
     }
 
     private fun clearForReplace(db: SQLiteDatabase) {
@@ -418,30 +455,97 @@ internal class SessionStoreImpl(
     private suspend fun <T> withDatabase(block: (SQLiteDatabase) -> T): T =
         withContext(Dispatchers.IO) { block(helper.writableDatabase) }
 
-    private fun loadSessions(): List<SessionInfo> {
-        val db = helper.readableDatabase
+    private fun querySessions(db: SQLiteDatabase): List<SessionInfo> {
         val cursor = db.rawQuery(
-            "SELECT id, title, pinned, current_message_id, inserted_at, updated_at " +
+            "SELECT id, title, pinned, current_message_id, inserted_at, updated_at, " +
+                "context_tokens, compact_summary, compact_cut_message_id, compacted_at " +
                 "FROM ${DatabaseHelper.SESSION_LIST} ORDER BY pinned DESC, updated_at DESC",
             null,
         )
         val sessions = cursor.use {
             val output = ArrayList<SessionInfo>()
             while (it.moveToNext()) {
-                output.add(
-                    SessionInfo(
-                        id = it.getString(0),
-                        title = if (it.isNull(1)) null else it.getString(1),
-                        pinned = it.getInt(2) != 0,
-                        currentMessageId = if (it.isNull(3)) null else it.getLong(3),
-                        insertedAt = TimeFormats.millisFromEpochSeconds(it.getDouble(4)) ?: 0L,
-                        updatedAt = TimeFormats.millisFromEpochSeconds(it.getDouble(5)) ?: 0L,
-                    )
-                )
+                output.add(sessionInfoOf(it))
             }
             output
         }
         return sessions.filter { session -> hasMessages(db, session.id) }
+    }
+
+    private suspend fun ensureSessionsLoaded() {
+        if (sessionsLoaded) return
+        sessionsMutex.withLock {
+            if (sessionsLoaded) return
+            val sessions = withDatabase { db -> querySessions(db) }
+            sessionsState.value = sessions
+            sessionsLoaded = true
+        }
+    }
+
+    private suspend fun refreshSessionsCache() {
+        val sessions = withDatabase { db -> querySessions(db) }
+        sessionsMutex.withLock {
+            sessionsState.value = sessions
+            sessionsLoaded = true
+        }
+    }
+
+    private suspend fun upsertSessionCache(sessionId: String) {
+        if (!sessionsLoaded) return
+        val snapshot = withDatabase { db -> sessionById(db, sessionId) } ?: return
+        val present = sessionsState.value.any { it.id == sessionId }
+        if (!present) {
+            val hasAny = withDatabase { db -> hasMessages(db, sessionId) }
+            if (!hasAny) return
+        }
+        sessionsMutex.withLock {
+            if (!sessionsLoaded) return@withLock
+            val current = sessionsState.value
+            val list = current.toMutableList()
+            val index = list.indexOfFirst { it.id == sessionId }
+            if (index >= 0) list[index] = snapshot else list.add(snapshot)
+            if (list != current) {
+                sessionsState.value = list.sortedWith(
+                    compareByDescending<SessionInfo> { it.pinned }
+                        .thenByDescending { it.updatedAt }
+                        .thenByDescending { it.insertedAt },
+                )
+            }
+        }
+    }
+
+    private suspend fun removeSessionFromCache(sessionId: String) {
+        if (!sessionsLoaded) return
+        sessionsMutex.withLock {
+            val current = sessionsState.value
+            if (current.none { it.id == sessionId }) return@withLock
+            sessionsState.value = current.filterNot { it.id == sessionId }
+        }
+    }
+
+    private fun sessionInfoOf(cursor: Cursor): SessionInfo {
+        val contextTokens = cursor.getInt(6)
+        val summary = if (cursor.isNull(7)) null else cursor.getString(7)
+        val cut = if (cursor.isNull(8)) null else cursor.getLong(8)
+        val compaction = if (summary.isNullOrEmpty() || cut == null) {
+            null
+        } else {
+            SessionCompaction(
+                summary = summary,
+                cutMessageId = cut,
+                compactedAt = TimeFormats.millisFromEpochSeconds(cursor.getDouble(9)) ?: 0L,
+            )
+        }
+        return SessionInfo(
+            id = cursor.getString(0),
+            title = if (cursor.isNull(1)) null else cursor.getString(1),
+            pinned = cursor.getInt(2) != 0,
+            currentMessageId = if (cursor.isNull(3)) null else cursor.getLong(3),
+            insertedAt = TimeFormats.millisFromEpochSeconds(cursor.getDouble(4)) ?: 0L,
+            updatedAt = TimeFormats.millisFromEpochSeconds(cursor.getDouble(5)) ?: 0L,
+            contextTokens = contextTokens,
+            compaction = compaction,
+        )
     }
 
     private fun hasMessages(db: SQLiteDatabase, sessionId: String): Boolean {
@@ -481,27 +585,21 @@ internal class SessionStoreImpl(
             empty.size
         }
         if (removed > 0) {
-            sessionsRevision.update { it + 1 }
+            refreshSessionsCache()
         }
         return removed
     }
 
     private fun sessionById(db: SQLiteDatabase, sessionId: String): SessionInfo? {
         val cursor = db.rawQuery(
-            "SELECT id, title, pinned, current_message_id, inserted_at, updated_at " +
+            "SELECT id, title, pinned, current_message_id, inserted_at, updated_at, " +
+                "context_tokens, compact_summary, compact_cut_message_id, compacted_at " +
                 "FROM ${DatabaseHelper.SESSION_LIST} WHERE id = ?",
             arrayOf(sessionId),
         )
         return cursor.use {
             if (!it.moveToFirst()) return null
-            SessionInfo(
-                id = it.getString(0),
-                title = if (it.isNull(1)) null else it.getString(1),
-                pinned = it.getInt(2) != 0,
-                currentMessageId = if (it.isNull(3)) null else it.getLong(3),
-                insertedAt = TimeFormats.millisFromEpochSeconds(it.getDouble(4)) ?: 0L,
-                updatedAt = TimeFormats.millisFromEpochSeconds(it.getDouble(5)) ?: 0L,
-            )
+            sessionInfoOf(it)
         }
     }
 

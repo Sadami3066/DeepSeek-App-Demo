@@ -13,7 +13,9 @@ internal class DatabaseHelper(context: Context) :
                 "id TEXT PRIMARY KEY, title TEXT, titleType TEXT, cache_version INTEGER, " +
                 "cache_reset_at INTEGER, inserted_at REAL NOT NULL DEFAULT 0, " +
                 "updated_at REAL NOT NULL DEFAULT 0, current_message_id INTEGER, " +
-                "schema_version INTEGER, pinned INTEGER NOT NULL DEFAULT 0, model_type TEXT)"
+                "schema_version INTEGER, pinned INTEGER NOT NULL DEFAULT 0, model_type TEXT, " +
+                "context_tokens INTEGER NOT NULL DEFAULT 0, compact_summary TEXT, " +
+                "compact_cut_message_id INTEGER, compacted_at REAL NOT NULL DEFAULT 0)"
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS $UPLOADS (" +
@@ -23,13 +25,19 @@ internal class DatabaseHelper(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 7) db.execSQL("DROP TABLE IF EXISTS session_quotas")
+        if (oldVersion < 8) {
+            db.execSQL("ALTER TABLE $SESSION_LIST ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE $SESSION_LIST ADD COLUMN compact_summary TEXT")
+            db.execSQL("ALTER TABLE $SESSION_LIST ADD COLUMN compact_cut_message_id INTEGER")
+            db.execSQL("ALTER TABLE $SESSION_LIST ADD COLUMN compacted_at REAL NOT NULL DEFAULT 0")
+        }
     }
 
     companion object {
         const val DATABASE_NAME = "opends_chat.db"
         const val SESSION_LIST = "chat_session_list"
         const val UPLOADS = "attachment_uploads"
-        const val DATABASE_VERSION = 7
+        const val DATABASE_VERSION = 8
         const val SCHEMA_VERSION = 5
 
         fun quote(name: String): String = "\"" + name.replace("\"", "\"\"") + "\""

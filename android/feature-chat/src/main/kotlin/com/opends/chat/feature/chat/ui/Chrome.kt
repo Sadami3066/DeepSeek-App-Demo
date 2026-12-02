@@ -2,6 +2,8 @@ package com.opends.chat.feature.chat.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +54,8 @@ fun ChatTopBar(
     onToggleAutoRead: () -> Unit,
     onNewChat: () -> Unit,
     modifier: Modifier = Modifier,
+    contextLabel: String? = null,
+    onOpenContext: (() -> Unit)? = null,
 ) {
     val palette = OdTheme.colors
     val startPadding = OdDimens.barStartPadding - (TopBarHotArea - OdDimens.topBarIcon) / 2
@@ -73,14 +78,40 @@ fun ChatTopBar(
         )
         if (title != null) {
             Spacer(Modifier.width(OdDimens.barTitleStart - TopBarHotArea - startPadding))
-            Text(
-                text = title,
-                modifier = Modifier.weight(1f),
-                style = OdType.barTitle,
-                color = palette.bodyText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val interaction = remember { MutableInteractionSource() }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (onOpenContext != null) {
+                            Modifier.clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                                onClick = onOpenContext,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                Text(
+                    text = title,
+                    style = OdType.barTitle,
+                    color = palette.bodyText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (contextLabel != null) {
+                    Text(
+                        text = contextLabel,
+                        fontSize = 10.5.sp,
+                        lineHeight = 13.sp,
+                        color = palette.labelTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             Spacer(Modifier.width(8.dp))
         } else {
             Spacer(Modifier.weight(1f))
