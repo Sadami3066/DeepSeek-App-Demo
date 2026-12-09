@@ -13,8 +13,8 @@ android {
         applicationId = "com.deepfish.chat"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.0.4"
+        versionCode = 5
+        versionName = "0.0.5"
     }
 
     compileOptions {

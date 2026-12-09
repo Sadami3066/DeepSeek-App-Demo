@@ -157,6 +157,43 @@ internal class ChatScrollController(
     fun needsFollow(): Boolean =
         following && !dragging && !dragSeen && listState.canScrollForward && overflowToBottom() > 0.5f
 
+    fun step(deltaSeconds: Float, smooth: Boolean) {
+        if (!following || dragging || dragSeen || listState.isScrollInProgress) {
+            if (springVelocityPxPerSec != 0f || subPixelCarryPx != 0f) resetPhysics()
+            return
+        }
+        val overflow = overflowToBottom()
+        if (overflow <= 0f || !listState.canScrollForward) {
+            if (springVelocityPxPerSec != 0f || subPixelCarryPx != 0f) resetPhysics()
+            return
+        }
+        if (!smooth) {
+            listState.dispatchRawDelta(overflow)
+            resetPhysics()
+            return
+        }
+        val effectiveOverflow = (overflow - subPixelCarryPx).coerceAtLeast(0f)
+        val springStep = ScrollFollowPolicy.softSpringStep(
+            overflowPx = effectiveOverflow,
+            velocityPxPerSec = springVelocityPxPerSec,
+            deltaSeconds = deltaSeconds,
+            smooth = true,
+        )
+        springVelocityPxPerSec = springStep.nextVelocityPxPerSec
+        if (springStep.settled) {
+            listState.dispatchRawDelta(overflow)
+            resetPhysics()
+            return
+        }
+        subPixelCarryPx += springStep.stepPx
+        val wholePx = floor(subPixelCarryPx).coerceAtMost(overflow)
+        if (wholePx >= 1f) {
+            val consumed = listState.dispatchRawDelta(wholePx)
+            subPixelCarryPx = (subPixelCarryPx - consumed).coerceAtLeast(0f)
+            if (consumed <= 0.05f) resetPhysics()
+        }
+    }
+
     suspend fun followUntilSettled(smooth: Boolean) {
         var lastNanos = Long.MIN_VALUE
         while (currentCoroutineContext().isActive) {
@@ -303,19 +340,24 @@ internal fun ChatScrollFollowEffect(
     LaunchedEffect(controller, streaming) {
         if (streaming) {
             hadStreaming = true
+            var lastNanos = 0L
             while (isActive) {
-                snapshotFlow { controller.needsFollow() }.first { it }
-                controller.followUntilSettled(smooth = smooth)
-                delay(8)
+                withFrameNanos { now ->
+                    val deltaSeconds = if (lastNanos == 0L) {
+                        1f / 60f
+                    } else {
+                        ((now - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 1f / 30f)
+                    }
+                    lastNanos = now
+                    controller.step(deltaSeconds, smooth)
+                }
             }
-        } else {
-            if (hadStreaming) {
-                hadStreaming = false
-                withFrameNanos { }
-                controller.followUntilSettled(smooth = smooth)
-                withFrameNanos { }
-                if (controller.needsFollow()) controller.followUntilSettled(smooth = smooth)
-            }
+        } else if (hadStreaming) {
+            hadStreaming = false
+            withFrameNanos { }
+            controller.followUntilSettled(smooth = smooth)
+            withFrameNanos { }
+            if (controller.needsFollow()) controller.followUntilSettled(smooth = smooth)
         }
     }
 }

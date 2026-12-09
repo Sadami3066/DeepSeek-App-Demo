@@ -132,6 +132,12 @@ internal class SettingsStoreImpl(
         cached.value = cached.value.copy(apiKey = trimmed)
     }
 
+    override suspend fun setApiBaseUrl(url: String) {
+        val trimmed = url.trim().trimEnd('/')
+        dataStore.edit { preferences -> preferences[KEY_BASE_URL] = trimmed }
+        cached.value = cached.value.copy(apiBaseUrl = trimmed)
+    }
+
     override suspend fun setBackupApiKey(key: String) {
         val trimmed = key.trim()
         try {

@@ -1,5 +1,8 @@
 package com.opends.chat.render
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 internal sealed interface MdBlock {
     data class Paragraph(val text: String) : MdBlock
 
@@ -25,6 +28,7 @@ internal sealed interface MdBlock {
     data object Rule : MdBlock
 }
 
+@Immutable
 internal data class MdListItem(val blocks: List<MdBlock>, val checked: Boolean?)
 
 internal enum class TableAlign { Start, Center, End }

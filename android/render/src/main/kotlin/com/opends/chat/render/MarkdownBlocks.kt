@@ -35,6 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
@@ -59,21 +62,37 @@ internal fun MdBlocksContent(
     Column(modifier = modifier) {
         blocks.forEachIndexed { index, block ->
             val previous = if (index > 0) blocks[index - 1] else null
-            val topGap = when {
-                index == 0 -> 0.dp
-                block is MdBlock.Heading -> typography.headingTopGap
-                previous is MdBlock.Heading -> typography.headingBottomGap
-                block is MdBlock.Rule || previous is MdBlock.Rule -> typography.ruleGap
-                else -> gap
-            }
-            Box(modifier = Modifier.padding(top = topGap).fillMaxWidth()) {
-                MdBlockView(
-                    block = block,
-                    nested = nested,
-                    fade = if (index == blocks.lastIndex) fade else null,
-                )
-            }
+            MdBlockSlot(
+                block = block,
+                previous = previous,
+                first = index == 0,
+                nested = nested,
+                gap = gap,
+                fade = if (index == blocks.lastIndex) fade else null,
+            )
         }
+    }
+}
+
+@Composable
+internal fun MdBlockSlot(
+    block: MdBlock,
+    previous: MdBlock?,
+    first: Boolean,
+    nested: Boolean,
+    gap: Dp,
+    fade: StreamTextFade?,
+) {
+    val typography = LocalMarkdownTypography.current
+    val topGap = when {
+        first -> 0.dp
+        block is MdBlock.Heading -> typography.headingTopGap
+        previous is MdBlock.Heading -> typography.headingBottomGap
+        block is MdBlock.Rule || previous is MdBlock.Rule -> typography.ruleGap
+        else -> gap
+    }
+    Box(modifier = Modifier.padding(top = topGap).fillMaxWidth()) {
+        MdBlockView(block = block, nested = nested, fade = fade)
     }
 }
 
@@ -111,26 +130,31 @@ private fun MdBlockView(block: MdBlock, nested: Boolean, fade: StreamTextFade? =
             )
         }
         is MdBlock.Code -> MdCodeBlockView(block, fade)
-        is MdBlock.Quote -> Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .padding(vertical = typography.quoteVerticalPadding),
-        ) {
+        is MdBlock.Quote -> {
+            val railWidth = typography.quoteRailWidth
+            val gap = typography.quoteGap
             Box(
                 modifier = Modifier
-                    .width(typography.quoteRailWidth)
-                    .fillMaxHeight()
-                    .background(colors.quoteBar, RoundedCornerShape(percent = 50)),
-            )
-            Spacer(modifier = Modifier.width(typography.quoteGap))
-            MdBlocksContent(
-                blocks = block.blocks,
-                modifier = Modifier.weight(1f),
-                gap = typography.blockGap,
-                nested = true,
-                fade = fade,
-            )
+                    .fillMaxWidth()
+                    .padding(vertical = typography.quoteVerticalPadding)
+                    .drawBehind {
+                        val width = railWidth.toPx()
+                        drawRoundRect(
+                            color = colors.quoteBar,
+                            size = Size(width, size.height),
+                            cornerRadius = CornerRadius(width / 2f),
+                        )
+                    }
+                    .padding(start = railWidth + gap),
+            ) {
+                MdBlocksContent(
+                    blocks = block.blocks,
+                    modifier = Modifier.fillMaxWidth(),
+                    gap = typography.blockGap,
+                    nested = true,
+                    fade = fade,
+                )
+            }
         }
         is MdBlock.BulletList -> MdListView(block.items, ordered = false, start = 1, nested = nested, fade = fade)
         is MdBlock.OrderedList -> MdListView(block.items, ordered = true, start = block.start, nested = nested, fade = fade)

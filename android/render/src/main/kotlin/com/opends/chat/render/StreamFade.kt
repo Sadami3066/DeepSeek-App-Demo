@@ -4,14 +4,14 @@ import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import kotlin.math.roundToInt
-import androidx.compose.runtime.withFrameMillis
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 internal const val STREAM_FADE_DURATION_MS = 320L
@@ -19,7 +19,6 @@ internal const val STREAM_FADE_STAGGER_MS = 14f
 internal const val STREAM_FADE_STAGGER_MAX_MS = 160f
 internal const val STREAM_FADE_ALPHA_LEVELS = 32
 internal const val STREAM_FADE_MAX_INSERTIONS = 24
-internal const val STREAM_FADE_WINDOW_CHARS = 1024
 
 internal class StreamFadeAnimator {
     private class Insertion(
@@ -77,46 +76,68 @@ internal class StreamFadeAnimator {
             if (distanceFromEnd < start || distanceFromEnd > end) continue
             val fromStart = end - distanceFromEnd
             val unitStart = insertion.startTimeMs + (fromStart * insertion.intervalMs).toLong()
-            val elapsed = nowMs - unitStart
-            if (elapsed <= 0L) return 0f
-            if (elapsed >= STREAM_FADE_DURATION_MS) return 1f
-            return quantizedEase(elapsed / STREAM_FADE_DURATION_MS.toFloat())
+            return alphaFor(nowMs - unitStart)
         }
         return 1f
     }
 
     fun applyTo(annotated: AnnotatedString, baseColor: Color, nowMs: Long): AnnotatedString {
         if (insertions.isEmpty() || annotated.isEmpty()) return annotated
-        var maxDistance = 0
-        insertions.forEach { maxDistance = maxOf(maxDistance, it.after + it.length) }
-        if (maxDistance <= 0) return annotated
         val length = annotated.length
-        val window = minOf(length, maxDistance, STREAM_FADE_WINDOW_CHARS)
         var builder: AnnotatedString.Builder? = null
-        var index = length
-        while (index > length - window) {
-            var unitStart = index - 1
-            if (unitStart > 0 && annotated[unitStart].isLowSurrogate() && annotated[unitStart - 1].isHighSurrogate()) {
-                unitStart -= 1
+        for (insertion in insertions) {
+            val lastStart = insertion.startTimeMs + (insertion.length - 1) * insertion.intervalMs
+            if (nowMs >= lastStart + STREAM_FADE_DURATION_MS) continue
+            val start = (length - insertion.after - insertion.length).coerceAtLeast(0)
+            val end = (length - insertion.after).coerceAtMost(length)
+            if (start >= end) continue
+            val target = builder ?: AnnotatedString.Builder(annotated).also { builder = it }
+            var runStart = -1
+            var runAlpha = 1f
+            var unitStart = start
+            while (unitStart < end) {
+                val unitEnd = if (unitStart + 1 < end && annotated[unitStart].isHighSurrogate()) {
+                    unitStart + 2
+                } else {
+                    unitStart + 1
+                }
+                val unitTime = insertion.startTimeMs + ((unitStart - start) * insertion.intervalMs).toLong()
+                val alpha = alphaFor(nowMs - unitTime)
+                if (alpha < 1f) {
+                    if (runStart < 0) {
+                        runStart = unitStart
+                        runAlpha = alpha
+                    } else if (alpha != runAlpha) {
+                        target.addStyle(SpanStyle(color = fadedColor(annotated, runStart, baseColor, runAlpha)), runStart, unitStart)
+                        runStart = unitStart
+                        runAlpha = alpha
+                    }
+                } else if (runStart >= 0) {
+                    target.addStyle(SpanStyle(color = fadedColor(annotated, runStart, baseColor, runAlpha)), runStart, unitStart)
+                    runStart = -1
+                }
+                unitStart = unitEnd
             }
-            val distance = length - unitStart
-            val alpha = alphaAt(distance, nowMs)
-            if (alpha < 1f) {
-                val resolved = resolvedColorAt(annotated, unitStart, baseColor)
-                val target = builder ?: AnnotatedString.Builder(annotated).also { builder = it }
-                target.addStyle(
-                    SpanStyle(color = resolved.copy(alpha = resolved.alpha * alpha)),
-                    unitStart,
-                    index,
-                )
+            if (runStart >= 0) {
+                target.addStyle(SpanStyle(color = fadedColor(annotated, runStart, baseColor, runAlpha)), runStart, end)
             }
-            index = unitStart
         }
         return builder?.toAnnotatedString() ?: annotated
     }
 
     private fun intervalFor(added: Int): Float =
         if (added <= 1) 0f else minOf(STREAM_FADE_STAGGER_MS, STREAM_FADE_STAGGER_MAX_MS / (added - 1))
+
+    private fun alphaFor(elapsedMs: Long): Float = when {
+        elapsedMs <= 0L -> 0f
+        elapsedMs >= STREAM_FADE_DURATION_MS -> 1f
+        else -> quantizedEase(elapsedMs / STREAM_FADE_DURATION_MS.toFloat())
+    }
+
+    private fun fadedColor(annotated: AnnotatedString, offset: Int, baseColor: Color, alpha: Float): Color {
+        val resolved = resolvedColorAt(annotated, offset, baseColor)
+        return resolved.copy(alpha = resolved.alpha * alpha)
+    }
 
     private fun quantizedEase(progress: Float): Float {
         val inverse = 1f - progress.coerceIn(0f, 1f)
@@ -140,6 +161,7 @@ internal class StreamFadeAnimator {
     }
 }
 
+@Stable
 class StreamTextFade internal constructor(
     private val animator: StreamFadeAnimator,
     private val frameTick: MutableIntState,
@@ -169,5 +191,5 @@ fun rememberStreamTextFade(text: String, live: Boolean): StreamTextFade? {
             }
         }
     }
-    return remember(animator, frameTick) { StreamTextFade(animator, frameTick) }
+    return remember(animator) { StreamTextFade(animator, frameTick) }
 }

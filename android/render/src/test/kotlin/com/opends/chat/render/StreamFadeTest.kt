@@ -71,19 +71,20 @@ class StreamFadeTest {
         }
         val annotated = animator.applyTo(AnnotatedString(text), Color.White, 100)
         assertEquals(text.length, annotated.length)
-        assertTrue(annotated.spanStyles.size <= STREAM_FADE_WINDOW_CHARS)
+        val faded = annotated.spanStyles.filter { it.item.color.alpha < 1f }
+        assertTrue(faded.isNotEmpty())
+        assertTrue(faded.maxOf { it.end } == text.length)
     }
 
     @Test
-    fun fadeOnlyTouchesTailWindow() {
+    fun completedBatchesStopFading() {
         val animator = StreamFadeAnimator()
         animator.sync("", live = true, nowMs = 0)
-        val head = "a".repeat(STREAM_FADE_WINDOW_CHARS)
+        val head = "a".repeat(4_000)
         animator.sync(head, live = true, nowMs = 0)
         animator.sync(head + "bcd", live = true, nowMs = 1_000)
-        val annotated = animator.applyTo(AnnotatedString(head + "bcd"), Color.White, 1_100)
-        val maxEnd = annotated.spanStyles.maxOfOrNull { it.end } ?: 0
-        assertEquals(annotated.length, maxEnd)
-        assertTrue(annotated.spanStyles.all { it.end > STREAM_FADE_WINDOW_CHARS })
+        val annotated = animator.applyTo(AnnotatedString(head + "bcd"), Color.White, 1_400)
+        assertTrue(annotated.spanStyles.all { it.end > 4_000 })
+        assertTrue(annotated.spanStyles.none { it.item.color.alpha >= 1f })
     }
 }

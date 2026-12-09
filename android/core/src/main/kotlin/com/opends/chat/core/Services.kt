@@ -30,6 +30,7 @@ interface SettingsStore {
     val hasApiKey: StateFlow<Boolean>
     suspend fun setApiKey(key: String)
     suspend fun setBackupApiKey(key: String)
+    suspend fun setApiBaseUrl(url: String)
     suspend fun update(settings: AppSettings)
 }
 

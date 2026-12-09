@@ -95,6 +95,7 @@ fun SettingsRoute(onBack: () -> Unit) {
     var keyVerifying by remember { mutableStateOf(false) }
     var keyError by remember { mutableStateOf<String?>(null) }
     var backupKeyDialogVisible by remember { mutableStateOf(false) }
+    var baseUrlDialogVisible by remember { mutableStateOf(false) }
     var backupKeyVerifying by remember { mutableStateOf(false) }
     var backupKeyError by remember { mutableStateOf<String?>(null) }
 
@@ -349,6 +350,7 @@ fun SettingsRoute(onBack: () -> Unit) {
                     onBack = onBack,
                     onOpenApiKey = { apiKeyDialogVisible = true },
                     onOpenBackupKey = { backupKeyDialogVisible = true },
+                    onOpenBaseUrl = { baseUrlDialogVisible = true },
                     onOpenData = { pageName = SettingsPage.DATA.name },
                     onOpenLanguage = { dialogName = SettingsDialog.LANGUAGE.name },
                     onOpenAppearance = { dialogName = SettingsDialog.APPEARANCE.name },
@@ -501,6 +503,20 @@ fun SettingsRoute(onBack: () -> Unit) {
                 }
             },
         )
+
+        if (baseUrlDialogVisible) {
+            ApiBaseUrlDialog(
+                strings = strings,
+                current = settings.apiBaseUrl,
+                onDismiss = { baseUrlDialogVisible = false },
+                onSave = { address ->
+                    scope.launch {
+                        runCatching { store?.setApiBaseUrl(address) }
+                        baseUrlDialogVisible = false
+                    }
+                },
+            )
+        }
 
         if (apiKeyDialogVisible) {
             ApiKeyDialog(
@@ -659,6 +675,7 @@ private fun SettingsHome(
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenBackupKey: () -> Unit,
+    onOpenBaseUrl: () -> Unit,
     onOpenData: () -> Unit,
     onOpenLanguage: () -> Unit,
     onOpenAppearance: () -> Unit,
@@ -699,6 +716,12 @@ private fun SettingsHome(
                     icon = { SettingsRowIcon(R.drawable.ic_lock_fill) },
                     value = if (settings.backupApiKey.isNotEmpty()) strings.apiKeySet else strings.apiKeyUnset,
                     onClick = onOpenBackupKey,
+                )
+                SettingsRow(
+                    title = strings.apiBaseUrlLabel,
+                    icon = { SettingsRowIcon(R.drawable.ic_globe_language_regular) },
+                    value = settings.apiBaseUrl.substringAfter("//").ifEmpty { "api.deepseek.com" },
+                    onClick = onOpenBaseUrl,
                 )
                 SettingsRow(
                     title = strings.dataManagement,

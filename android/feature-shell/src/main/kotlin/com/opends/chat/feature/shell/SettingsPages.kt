@@ -508,6 +508,99 @@ internal fun ErrorLogPage(
 }
 
 @Composable
+internal fun ApiBaseUrlDialog(
+    strings: ShellStrings,
+    current: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val colors = OdTheme.colors
+    var value by rememberSaveable(current) { mutableStateOf(current) }
+    ShellDialogCard(onDismiss = onDismiss, modifier = Modifier.width(OdDimens.dialogWidth)) {
+        ShellDialogTitleBlock(strings.apiBaseUrlLabel)
+        SettingsHairline(colors.dividerStrong)
+        Column(Modifier.padding(horizontal = 20.3.dp, vertical = 14.dp)) {
+            Text(
+                text = strings.apiBaseUrlHint,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = colors.labelSecondary,
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.selector)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, color = colors.labelPrimary),
+                    cursorBrush = SolidColor(colors.brandPrimary),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onSave(value.trim()) }),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (value.isEmpty()) {
+                                Text(
+                                    text = strings.apiBaseUrlPlaceholder,
+                                    fontSize = 15.sp,
+                                    lineHeight = 20.sp,
+                                    color = colors.labelPlaceholder,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
+            }
+        }
+        SettingsHairline(colors.dividerStrong)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(OdDimens.settingsRowHeight),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .shellClickable(onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = strings.cancel, style = OdType.dialogAction, color = colors.labelSecondary)
+            }
+            Box(
+                modifier = Modifier
+                    .width(ShellHairline)
+                    .fillMaxSize()
+                    .background(colors.dividerStrong),
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .shellClickable { onSave(value.trim()) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = strings.save, style = OdType.dialogAction, color = colors.brandPrimary)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun BackupKeyDialog(
     strings: ShellStrings,
     hasKey: Boolean,

@@ -120,7 +120,7 @@ fun MessageList(
         }
     }
 
-    LaunchedEffect(versionAnchor, state.messages, switcherTick) {
+    LaunchedEffect(versionAnchor, state.messages.size, switcherTick) {
         val anchor = versionAnchor ?: return@LaunchedEffect
         if (state.messages.none { it.id == anchor.targetId }) return@LaunchedEffect
         val newTop = switcherTops[anchor.targetId] ?: return@LaunchedEffect
@@ -131,7 +131,7 @@ fun MessageList(
         versionAnchor = null
     }
 
-    LaunchedEffect(scrollToMessageId, state.messages) {
+    LaunchedEffect(scrollToMessageId, state.messages.size) {
         val target = scrollToMessageId ?: return@LaunchedEffect
         val index = state.messages.indexOfFirst { it.id == target }
         if (index < 0) return@LaunchedEffect

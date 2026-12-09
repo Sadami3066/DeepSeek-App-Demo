@@ -3,6 +3,7 @@ package com.opends.chat.render
 import android.os.SystemClock
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +15,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -61,12 +64,11 @@ fun OdMarkdown(
         val parser = remember { MarkdownParser() }
         val normalizedText = remember(displayText) { normalizeCitationPunctuation(displayText) }
         val blocks = remember(normalizedText) { parser.parse(normalizedText) }
-        MdBlocksProgressive(
-            blocks = blocks,
-            progressive = !isStreaming,
-            modifier = modifier,
-            fade = fade,
-        )
+        if (isStreaming) {
+            MdBlocksStreaming(blocks = blocks, modifier = modifier, fade = fade)
+        } else {
+            MdBlocksProgressive(blocks = blocks, modifier = modifier)
+        }
     }
 }
 
@@ -127,14 +129,42 @@ private fun rememberStableCitationHandler(handler: ((Int) -> Unit)?): ((Int) -> 
 }
 
 @Composable
-private fun MdBlocksProgressive(
+private fun MdBlocksStreaming(
     blocks: List<MdBlock>,
-    progressive: Boolean,
     modifier: Modifier,
     fade: StreamTextFade?,
 ) {
-    if (!progressive || blocks.size <= INITIAL_BLOCK_BUDGET) {
-        MdBlocksContent(blocks = blocks, modifier = modifier, fade = fade)
+    val gap = LocalMarkdownTypography.current.blockGap
+    val tail = blocks.lastOrNull() ?: return
+    val head = if (blocks.size > 1) blocks.subList(0, blocks.size - 1) else emptyList()
+    val stableHead = rememberStableBlocks(head)
+    Column(modifier = modifier) {
+        MdBlocksContent(blocks = stableHead, gap = gap, modifier = Modifier.graphicsLayer())
+        MdBlockSlot(
+            block = tail,
+            previous = stableHead.lastOrNull(),
+            first = stableHead.isEmpty(),
+            nested = false,
+            gap = gap,
+            fade = fade,
+        )
+    }
+}
+
+@Composable
+private fun rememberStableBlocks(blocks: List<MdBlock>): List<MdBlock> {
+    var stable by remember { mutableStateOf(blocks) }
+    if (stable !== blocks && stable != blocks) stable = blocks
+    return stable
+}
+
+@Composable
+private fun MdBlocksProgressive(
+    blocks: List<MdBlock>,
+    modifier: Modifier,
+) {
+    if (blocks.size <= INITIAL_BLOCK_BUDGET) {
+        MdBlocksContent(blocks = blocks, modifier = modifier)
         return
     }
     var visible by remember { mutableIntStateOf(INITIAL_BLOCK_BUDGET) }
