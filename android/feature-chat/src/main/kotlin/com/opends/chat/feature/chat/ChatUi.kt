@@ -1,5 +1,7 @@
 package com.opends.chat.feature.chat
 
+import androidx.compose.runtime.Immutable
+
 import com.opends.chat.core.AttachmentRef
 import com.opends.chat.core.ChatMessage
 import com.opends.chat.core.GenerationState
@@ -15,16 +17,19 @@ data class DraftAttachment(
 
 enum class ReadingStatus { IDLE, LOADING, PLAYING }
 
+@Immutable
 data class ReadingState(
     val messageId: Long? = null,
     val status: ReadingStatus = ReadingStatus.IDLE,
 )
 
+@Immutable
 data class SearchPanelState(
     val entryKey: String,
     val sources: List<SearchResult>,
 )
 
+@Immutable
 data class ToastState(
     val id: Long,
     val text: String,
@@ -48,12 +53,16 @@ data class ChatVoiceState(
     val amplitudes: List<Float> = emptyList(),
 )
 
+@Immutable
+data class VersionIds(val ids: List<Long>)
+
+@Immutable
 data class ChatUiState(
     val sessionId: String? = null,
     val title: String = "",
     val messages: List<ChatMessage> = emptyList(),
     val allMessages: List<ChatMessage> = emptyList(),
-    val versions: Map<Long, List<Long>> = emptyMap(),
+    val versions: Map<Long, VersionIds> = emptyMap(),
     val generation: GenerationState = GenerationState.Idle,
     val loaded: Boolean = true,
     val hasApiKey: Boolean = false,

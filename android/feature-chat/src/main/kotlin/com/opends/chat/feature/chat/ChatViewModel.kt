@@ -82,6 +82,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _transcribing = MutableStateFlow(false)
     private val _amplitudes = MutableStateFlow<List<Float>>(emptyList())
 
+    private val viewCache = ChatViewCache()
+
     private var recorder: VoiceRecorder? = null
     private var recordingTimer: Job? = null
     private var amplitudeJob: Job? = null
@@ -140,13 +142,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ephemeralFlow,
         _loaded,
     ) { base, ephemeral, loaded ->
-        val messages = visibleMessages(base.data.messages, base.data.session?.currentMessageId)
+        val all = base.data.messages
+        val messages = viewCache.derive(base.data.session?.currentMessageId, all)
+
         ChatUiState(
             sessionId = base.sessionId,
             title = base.data.session?.title?.takeIf { it.isNotBlank() } ?: "新对话",
             messages = messages,
-            allMessages = base.data.messages,
-            versions = messageVersions(base.data.messages, messages),
+            allMessages = all,
+            versions = viewCache.versions,
             generation = base.generation,
             loaded = loaded || base.data.session != null,
             hasApiKey = base.hasApiKey,
@@ -646,36 +650,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private const val VoiceMaxRecordSeconds = 60
 
         internal val requestScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-
-        internal fun visibleMessages(all: List<ChatMessage>, currentMessageId: Long?): List<ChatMessage> {
-            if (all.isEmpty()) return emptyList()
-            val byId = all.associateBy { it.id }
-            var cursor = currentMessageId?.takeIf { byId.containsKey(it) }
-                ?: all.maxByOrNull { it.id }?.id
-                ?: return emptyList()
-            val path = ArrayList<ChatMessage>()
-            val visited = HashSet<Long>()
-            while (visited.add(cursor)) {
-                val message = byId[cursor] ?: break
-                path.add(message)
-                cursor = message.parentId ?: break
-            }
-            path.reverse()
-            return path
-        }
-
-        internal fun messageVersions(all: List<ChatMessage>, visible: List<ChatMessage>): Map<Long, List<Long>> {
-            if (visible.isEmpty()) return emptyMap()
-            val visibleIds = visible.mapTo(HashSet()) { it.id }
-            val result = HashMap<Long, List<Long>>()
-            for (message in visible) {
-                val siblings = all.filter { it.parentId == message.parentId && it.role == message.role }
-                if (siblings.size > 1 && visibleIds.contains(message.id)) {
-                    result[message.id] = siblings.sortedBy { it.id }.map { it.id }
-                }
-            }
-            return result
-        }
 
         internal fun replyText(message: ChatMessage): String = message.fragments
             .filterIsInstance<com.opends.chat.core.Fragment.Response>()

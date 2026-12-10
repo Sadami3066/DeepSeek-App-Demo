@@ -135,7 +135,9 @@ fun ChatRoute(
     var sharePreview by remember { mutableStateOf<Bitmap?>(null) }
     var shareGenerating by remember { mutableStateOf(false) }
     var contextDialogVisible by remember { mutableStateOf(false) }
-    val shareGroups = remember(state.messages) { buildShareGroups(state.messages) }
+    val shareGroups = remember(state.messages, shareAnchorId) {
+        if (shareAnchorId == null) emptyList() else buildShareGroups(state.messages)
+    }
     val darkTheme = OdTheme.isDark
 
     fun enterShareMode(message: ChatMessage) {

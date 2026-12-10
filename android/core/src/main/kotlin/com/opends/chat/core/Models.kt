@@ -1,5 +1,8 @@
 package com.opends.chat.core
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class SessionInfo(
     val id: String,
     val title: String?,
@@ -11,6 +14,7 @@ data class SessionInfo(
     val compaction: SessionCompaction? = null,
 )
 
+@Immutable
 data class SessionCompaction(
     val summary: String,
     val cutMessageId: Long,
@@ -21,6 +25,7 @@ enum class Role { USER, ASSISTANT }
 
 enum class MessageStatus { WIP, FINISHED, CONTENT_FILTER, FAILED, INCOMPLETE, CONTEXT_LENGTH_EXCEEDED, TIMEOUT }
 
+@Immutable
 data class ChatMessage(
     val id: Long,
     val parentId: Long?,
@@ -35,6 +40,7 @@ data class ChatMessage(
     val conversationMode: String? = null,
 )
 
+@Immutable
 sealed interface Fragment {
     data class Request(val content: String) : Fragment
     data class Response(
@@ -74,12 +80,14 @@ sealed interface Fragment {
     ) : Fragment
 }
 
+@Immutable
 data class Citation(
     val url: String,
     val title: String? = null,
     val citedText: String? = null,
 )
 
+@Immutable
 data class ToolOpenResult(
     val url: String? = null,
     val title: String? = null,
@@ -89,6 +97,7 @@ data class ToolOpenResult(
     val siteIcon: String? = null,
 )
 
+@Immutable
 data class SearchResult(
     val url: String,
     val title: String = "",

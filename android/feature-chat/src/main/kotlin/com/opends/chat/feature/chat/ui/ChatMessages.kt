@@ -105,7 +105,7 @@ fun UserMessageItem(
     message: ChatMessage,
     editRequested: Boolean,
     busy: Boolean,
-    versions: List<Long>?,
+    versions: com.opends.chat.feature.chat.VersionIds?,
     versionDisabled: Boolean,
     onSelectVersion: (Long, Float) -> Unit,
     onSwitcherPosition: (Float) -> Unit,
@@ -215,7 +215,7 @@ fun UserMessageItem(
                 }
             }
         }
-        if (!editing && versions != null && versions.size > 1) {
+        if (!editing && versions != null && versions.ids.size > 1) {
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier
@@ -224,7 +224,7 @@ fun UserMessageItem(
                 horizontalArrangement = Arrangement.End,
             ) {
                 BranchSwitcherPill(
-                    versionIds = versions,
+                    versionIds = versions.ids,
                     currentId = message.id,
                     disabled = versionDisabled,
                     onSelect = onSelectVersion,
@@ -276,7 +276,7 @@ fun AssistantMessageItem(
     isLast: Boolean,
     streaming: Boolean,
     busy: Boolean,
-    versions: List<Long>?,
+    versions: com.opends.chat.feature.chat.VersionIds?,
     reading: ReadingState,
     onLongPress: (Int, Int) -> Unit,
     onCopy: (String) -> Unit,
@@ -498,10 +498,10 @@ fun AssistantMessageItem(
                 onShare = onShare,
                 onRegenerate = onRegenerate,
             )
-            if (versions != null && versions.size > 1) {
+            if (versions != null && versions.ids.size > 1) {
                 Spacer(Modifier.height(8.dp))
                 BranchSwitcherPill(
-                    versionIds = versions,
+                    versionIds = versions.ids,
                     currentId = message.id,
                     disabled = busy,
                     onSelect = onSelectVersion,
